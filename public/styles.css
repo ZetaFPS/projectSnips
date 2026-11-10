@@ -216,3 +216,11 @@ dialog .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; paddin
 @media print {
   .topbar, .btn, .total-bar { display: none !important; }
 }
+
+/* Intake choices (vaccines / additional services) */
+fieldset.choices { border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px 12px; margin: 0; }
+fieldset.choices legend { font-size: 0.85rem; font-weight: 600; padding: 0 4px; color: var(--heading); }
+fieldset.choices .check { padding: 6px 0; align-items: flex-start; }
+fieldset.choices .check input { margin-top: 2px; flex: none; }
+fieldset.choices input:disabled + * , fieldset.choices .check:has(input:disabled) { color: #9aa0a8; }
+.tagline { display: inline-block; background: var(--brand-soft); color: var(--brand-dark); border-radius: 4px; padding: 2px 8px; font-size: 0.8rem; font-weight: 600; margin: 2px 4px 2px 0; }

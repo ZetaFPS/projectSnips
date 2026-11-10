@@ -1,8 +1,8 @@
 // One animal: status, details, vaccines, documents, charges, notes, drugs, Cornerstone.
 import { api, del, download, patch, post, send } from "../api.js";
 import {
-  $, $$, act, ALTER, confirmBox, copyText, esc, field, fmtDate, fmtDateTime, isoDay, modal, money, orgTag, seg, SEX, SPECIES,
-  STATUSES, statusBadge, statusLabel, toast,
+  $, $$, act, ALTER, confirmBox, copyText, esc, field, fmtDate, fmtDateTime, intakeChoices, isoDay, modal, money, orgTag,
+  readChoices, readForm, seg, serviceLabel, SEX, SPECIES, STATUSES, statusBadge, statusLabel, toast, vaccineLabel,
 } from "../ui.js";
 import { isAdmin, isClinic } from "../state.js";
 
@@ -10,11 +10,49 @@ const VACCINES = { RABIES: "Rabies", FVRCP: "FVRCP", FELV: "FeLV", DHPP: "DHPP",
 const DOC_KINDS = { RABIES_CERT_UPLOAD: "Rabies certificate", VACCINE_RECORD: "Other vaccine record", OTHER: "Other document", RABIES_CERT_GENERATED: "Rabies certificate (made here)" };
 const CHARGE_KINDS = { VACCINE: "Vaccine", PROCEDURE: "Procedure", MEDICATION: "Medication", ADJUSTMENT: "Adjustment (+/−)", DISCOUNT: "Discount" };
 
+const num = (v) => (v === null || v === undefined ? "" : esc(v));
+const surgicalForm = (r, saved) => `
+  <form id="surgical" class="stack">
+    <p class="muted small" style="margin:0">${saved ? `Last saved ${fmtDateTime(r.updatedAt)}.` : "Not saved yet. Pre-filled from registration; change anything that's different."}</p>
+    <div class="grid grid-3">
+      ${field("Surgery date", `<input name="surgeryDate" type="date" data-empty="null" value="${isoDay(r.surgeryDate)}">`)}
+      ${field("SX", seg("procedure", { SPAY: "Spay", NEUTER: "Neuter", NONE: "Not done" }, r.procedure ?? ""))}
+      ${field("Updated weight (lbs)", `<input name="updatedWeightLbs" data-type="number" data-empty="null" type="number" step="0.01" min="0" value="${num(r.updatedWeightLbs)}">`)}
+    </div>
+    <div class="grid grid-3">
+      ${field("TTDex (mL IM)", `<input name="ttdexMl" data-type="number" data-empty="null" type="number" step="0.001" min="0" value="${num(r.ttdexMl)}">`)}
+      ${field("Atipamezole HCl 5 mg/mL (mL IM)", `<input name="atipamezoleMl" data-type="number" data-empty="null" type="number" step="0.001" min="0" value="${num(r.atipamezoleMl)}">`)}
+      ${field("NSAID (mL SQ)", `<input name="nsaidMl" data-type="number" data-empty="null" type="number" step="0.001" min="0" value="${num(r.nsaidMl)}">`)}
+    </div>
+    ${field("Notes: anesthesia", `<textarea name="anesthesiaNotes" data-empty="null" rows="2">${esc(r.anesthesiaNotes ?? "")}</textarea>`)}
+    ${field("Notes: procedure", `<textarea name="procedureNotes" data-empty="null" rows="2">${esc(r.procedureNotes ?? "")}</textarea>`)}
+    ${field("Other post-op", `<input name="otherPostOp" data-empty="null" value="${esc(r.otherPostOp ?? "")}">`)}
+    ${field("Vaccines given", `<input name="vaccinesGiven" data-empty="null" value="${esc(r.vaccinesGiven ?? "")}">`)}
+    <div class="row">
+      <label class="check"><input type="checkbox" name="tattoo" ${r.tattoo ? "checked" : ""}> Tattoo</label>
+      <label class="check"><input type="checkbox" name="earTip" ${r.earTip ? "checked" : ""}> Ear tip</label>
+    </div>
+    <div class="grid grid-2">
+      ${field("FeLV/FIV test result", `<input name="felvFivTest" data-empty="null" value="${esc(r.felvFivTest ?? "")}" placeholder="e.g. Negative/Negative">`)}
+      ${field("Microchip #", `<input name="microchipNumber" data-empty="null" value="${esc(r.microchipNumber ?? "")}">`)}
+    </div>
+    ${field("Other notes", `<textarea name="otherNotes" data-empty="null" rows="2">${esc(r.otherNotes ?? "")}</textarea>`)}
+    ${field("Recovery", `<textarea name="recoveryNotes" data-empty="null" rows="2">${esc(r.recoveryNotes ?? "")}</textarea>`)}
+    <div class="grid grid-2">
+      ${field("Technician", `<input name="technicianName" data-empty="null" value="${esc(r.technicianName ?? "")}">`)}
+      ${field("Doctor", `<input name="veterinarianName" data-empty="null" value="${esc(r.veterinarianName ?? "")}" placeholder="e.g. Steven R. Zickmann, DVM">`)}
+    </div>
+    <div class="row"><button class="btn primary">Save surgical record</button>
+      <button type="button" class="btn" data-print-surgical>Download PDF</button></div>
+  </form>`;
+
 export async function animalView(main, { id }) {
   const a = await api(`/api/animals/${id}`);
   const clinic = isClinic();
   const editable = clinic || a.status === "REGISTERED";
   const cs = clinic ? await api(`/api/animals/${id}/cornerstone`) : null;
+  const surgical = clinic ? await api(`/api/animals/${id}/surgical-report`) : a.surgicalReport ? { saved: true, report: a.surgicalReport } : null;
+  const tags = (list, label) => (list.length ? list.map((x) => `<span class="tagline">${esc(label(x))}</span>`).join("") : "—");
   const voided = Boolean(a.voidedAt);
 
   main.innerHTML = `
@@ -44,6 +82,13 @@ export async function animalView(main, { id }) {
           ${clinic ? `<dt>Crate</dt><dd>${esc(a.crate ?? "—")}</dd><dt>Location</dt><dd>${esc(a.location ?? "—")}</dd>` : ""}
           <dt>Spay/neuter</dt><dd>${ALTER[a.alterStatus]}${a.earTipped ? " · ear tipped" : ""}</dd>
           <dt>Notes</dt><dd>${esc(a.notes ?? "—")}</dd>
+          ${a.species === "CAT" ? `<dt>Feral</dt><dd>${a.feral ? "Yes (ear tip, no charge)" : "No"}</dd>` : ""}
+          <dt>Vaccines</dt><dd>${tags(a.requestedVaccines, vaccineLabel)}</dd>
+          <dt>Services</dt><dd>${tags(a.requestedServices, serviceLabel)}</dd>
+          <dt>CT voucher #</dt><dd>${esc(a.ctVoucherNumber ?? "—")}${clinic && !voided ? ` <button class="linkbtn small" id="edit-ct">${a.ctVoucherNumber ? "change" : "add"}</button>` : ""}</dd>
+          ${clinic ? `<dt>Cornerstone ID</dt><dd>${esc(a.cornerstonePatientId ?? "—")}</dd>
+            <dt>Markings</dt><dd>${esc(a.markings ?? "—")}</dd><dt>Birthday</dt><dd>${fmtDate(a.birthDate) || "—"}</dd>` : ""}
+          <dt>Signed</dt><dd class="small">${a.ecollarAckAt ? `E-collar notice: ${esc(a.ecollarAckInitials)} · Disclosures: ${esc(a.disclosuresAckName)} · ${fmtDate(a.disclosuresAckAt)}` : '<span class="muted">Not signed (entered by the clinic)</span>'}</dd>
         </dl>
         ${!clinic && !editable ? `<p class="muted small">This animal is checked in, so changes go through the clinic.</p>` : ""}
       </div>
@@ -57,6 +102,20 @@ export async function animalView(main, { id }) {
         ${isAdmin() && !voided ? `<button class="btn small" id="add-charge" style="margin-top:10px">+ Add charge or discount</button>` : ""}
       </div>
     </div>
+
+    <div class="card">
+      <h2>Paperwork</h2>
+      <div class="row">
+        <button class="btn" data-print-rabies>🖨 Rabies certificate</button>
+        ${clinic && !voided ? `<button class="btn" id="quick-rabies">+ Record rabies vaccine</button>` : ""}
+        ${surgical?.saved || clinic ? `<button class="btn" data-print-surgical>🖨 Surgical record</button>` : ""}
+      </div>
+      <p class="muted small" style="margin-bottom:0">${clinic
+        ? "The rabies certificate fills in everything from registration plus the latest rabies vaccine recorded below (or the clinic's vaccine defaults), ready to print and sign."
+        : surgical?.saved ? "Download the rabies certificate and surgical record for your files." : "The surgical record will be available here after surgery."}</p>
+    </div>
+
+    ${clinic && !voided ? `<div class="card"><h2>Surgical record</h2>${surgicalForm(surgical.report, surgical.saved)}</div>` : ""}
 
     <div class="card">
       <div class="spread"><h2>Vaccinations</h2>${!voided ? `<button class="btn small" id="add-vax">+ Add ${clinic ? "vaccination" : "previous vaccination"}</button>` : ""}</div>
@@ -120,6 +179,9 @@ export async function animalView(main, { id }) {
 
   // Edit details
   $("#edit", main)?.addEventListener("click", async () => {
+    let dialogRoot = null, choices = {};
+    const capture = (e) => { if (dialogRoot && e.target === $("form", dialogRoot)) choices = readChoices(dialogRoot); };
+    document.addEventListener("submit", capture, true);
     const d = await modal({
       title: `Edit ${a.name}`,
       body: `<div class="stack">
@@ -137,9 +199,53 @@ export async function animalView(main, { id }) {
         ${clinic ? `${field("Where is it now?", `<input name="location" data-empty="null" value="${esc(a.location ?? "")}" placeholder="holding, prep, surgery, recovery…">`)}
           ${field("Spay/neuter result", `<select name="alterStatus">${Object.entries(ALTER).map(([k, l]) => `<option value="${k}" ${k === a.alterStatus ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
           <label class="check"><input type="checkbox" name="earTipped" ${a.earTipped ? "checked" : ""}> Ear tipped</label>` : ""}
+        ${field("CT voucher #", `<input name="ctVoucherNumber" data-empty="null" value="${esc(a.ctVoucherNumber ?? "")}">`)}
+        ${a.species === "CAT" ? `<label class="check"><input type="checkbox" name="feral" ${a.feral ? "checked" : ""}> Feral (ear tipped at no cost)</label>` : ""}
+        <div class="grid grid-2" data-edit-choices>${intakeChoices(a.species, a.requestedVaccines, a.requestedServices)}</div>
+        ${clinic ? `<div class="grid grid-3">
+          ${field("Cornerstone patient ID", `<input name="cornerstonePatientId" data-empty="null" value="${esc(a.cornerstonePatientId ?? "")}">`)}
+          ${field("Markings", `<input name="markings" data-empty="null" value="${esc(a.markings ?? "")}">`)}
+          ${field("Birthday", `<input name="birthDate" type="date" data-empty="null" value="${isoDay(a.birthDate)}">`)}</div>` : ""}
         ${field("Notes", `<textarea name="notes" data-empty="null">${esc(a.notes ?? "")}</textarea>`)}</div>`,
+      onMount: (dlg) => {
+        dialogRoot = dlg;
+        // Species change in the dialog refreshes which vaccines/services apply.
+        dlg.addEventListener("change", (e) => {
+          if (e.target.name !== "species") return;
+          const keep = readChoices(dlg);
+          $("[data-edit-choices]", dlg).innerHTML = intakeChoices(e.target.value, keep.requestedVaccines, keep.requestedServices);
+        });
+      },
     });
-    if (d) act(null, async () => { await patch(`/api/animals/${id}`, d); await reload(); }, "Saved");
+    document.removeEventListener("submit", capture, true);
+    if (d) act(null, async () => { await patch(`/api/animals/${id}`, { ...d, ...choices }); await reload(); }, "Saved");
+  });
+
+  // Paperwork
+  $$("[data-print-rabies]", main).forEach((b) => (b.onclick = () => act(b, () => download(`/api/animals/${id}/rabies-certificate.pdf`))));
+  $$("[data-print-surgical]", main).forEach((b) => (b.onclick = () => act(b, () => download(`/api/animals/${id}/surgical-report.pdf`))));
+  $("#quick-rabies", main)?.addEventListener("click", async () => {
+    const d = await modal({
+      title: "Record rabies vaccine",
+      body: `<p class="muted small">Uses the clinic's saved rabies vaccine details (producer, brand, lot, doctor). Admins change those under Settings → Rabies vaccine.</p>
+        <div class="grid grid-2">${field("Tag number", `<input name="rabiesTagNumber" placeholder="e.g. LVH 2201">`)}
+        ${field("Date given", `<input name="dateAdministered" type="date" value="${isoDay(a.event.date)}">`)}</div>`,
+      submit: "Record",
+    });
+    if (d) act(null, async () => { await post(`/api/animals/${id}/rabies-vaccination`, d); await reload(); }, "Rabies vaccine recorded");
+  });
+  $("#edit-ct", main)?.addEventListener("click", async () => {
+    const d = await modal({
+      title: "CT voucher #",
+      body: field("CT voucher number", `<input name="ctVoucherNumber" data-empty="null" value="${esc(a.ctVoucherNumber ?? "")}" autofocus>`, "Leave blank to remove. Add the voucher's credit as a discount under Cost."),
+    });
+    if (d) act(null, async () => { await patch(`/api/animals/${id}`, { ctVoucherNumber: d.ctVoucherNumber ?? null }); await reload(); }, "Saved");
+  });
+  $("#surgical", main)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const body = readForm(e.target);
+    if (!body.procedure) body.procedure = null;
+    act(e.submitter, async () => { await api(`/api/animals/${id}/surgical-report`, { method: "PUT", body }); await reload(); }, "Surgical record saved");
   });
 
   // Charges (admin)

@@ -4,42 +4,106 @@ import { voucher } from "../lib/format.js";
 
 export const DONE_STATUSES: AnimalStatus[] = ["COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"];
 
-/** Starting price list. Placeholder amounts: the admin edits these via PUT /api/price-rules/:code. */
+/** Starting price list, from the SNIPs Surgery Intake Form (Nov 2026). Admins edit these in Settings > Prices. */
 export const DEFAULT_PRICE_RULES = [
-  { code: "CAT_SPAY", description: "Feline spay", species: "CAT", sex: "FEMALE", amountCents: 7500 },
-  { code: "CAT_NEUTER", description: "Feline neuter", species: "CAT", sex: "MALE", amountCents: 5500 },
-  { code: "DOG_SPAY", description: "Canine spay", species: "DOG", sex: "FEMALE", amountCents: 15000 },
-  { code: "DOG_NEUTER", description: "Canine neuter", species: "DOG", sex: "MALE", amountCents: 12000 },
-  { code: "RABIES_VACCINE", description: "Rabies vaccine", amountCents: 1500 },
-  { code: "FVRCP_VACCINE", description: "FVRCP vaccine", amountCents: 1500 },
-  { code: "MICROCHIP", description: "Microchip", amountCents: 2500 },
+  { code: "CAT_SPAY", description: "Feline spay", species: "CAT", sex: "FEMALE", amountCents: 16000 },
+  { code: "CAT_NEUTER", description: "Feline neuter", species: "CAT", sex: "MALE", amountCents: 12000 },
+  { code: "DOG_SPAY", description: "Canine spay", species: "DOG", sex: "FEMALE", amountCents: 32000 },
+  { code: "DOG_NEUTER", description: "Canine neuter", species: "DOG", sex: "MALE", amountCents: 30000 },
+  { code: "RABIES_VACCINE", description: "Rabies vaccine (included)", amountCents: 0 },
+  { code: "FVRCP_VACCINE", description: "Feline distemper (FVRCP) (included)", species: "CAT", amountCents: 0 },
+  { code: "DHPP_VACCINE", description: "Canine distemper (DHLPP) (included)", species: "DOG", amountCents: 0 },
+  { code: "MICROCHIP_LVH", description: "Implant microchip (LVH provides chip)", amountCents: 4500 },
+  { code: "MICROCHIP_RESCUE", description: "Implant microchip (rescue provides chip)", amountCents: 1500 },
+  { code: "TATTOO", description: "Tattoo (single line on abdomen)", amountCents: 1000 },
+  { code: "FELV_FIV_LVH", description: "FeLV/FIV test (LVH provides test)", species: "CAT", amountCents: 5000 },
+  { code: "FELV_FIV_RESCUE", description: "FeLV/FIV test (rescue provides test)", species: "CAT", amountCents: 2500 },
+  { code: "HEARTWORM_SNAP", description: "Heartworm SNAP test", species: "DOG", amountCents: 4800 },
   { code: "PREGNANT_SPAY", description: "Pregnant/in-heat spay surcharge", species: "CAT", sex: "FEMALE", amountCents: 2500 },
 ] as const;
 
+/** Intake form: vaccines included in the package (up to 2), and which species each is for. */
+export const PACKAGE_VACCINES = {
+  RABIES: { code: "RABIES_VACCINE", label: "Rabies", species: ["CAT", "DOG"] },
+  FVRCP: { code: "FVRCP_VACCINE", label: "Feline distemper (FVRCP)", species: ["CAT"] },
+  DHPP: { code: "DHPP_VACCINE", label: "Canine distemper (DHLPP)", species: ["DOG"] },
+} as const;
+export const MAX_PACKAGE_VACCINES = 2;
+
+/** Intake form: "Additional Services". Pairs in the same group are either/or. */
+export const ADDITIONAL_SERVICES = {
+  MICROCHIP_LVH: { group: "microchip", species: ["CAT", "DOG"] },
+  MICROCHIP_RESCUE: { group: "microchip", species: ["CAT", "DOG"] },
+  TATTOO: { group: "tattoo", species: ["CAT", "DOG"] },
+  FELV_FIV_LVH: { group: "felv", species: ["CAT"] },
+  FELV_FIV_RESCUE: { group: "felv", species: ["CAT"] },
+  HEARTWORM_SNAP: { group: "heartworm", species: ["DOG"] },
+} as const;
+export type ServiceCode = keyof typeof ADDITIONAL_SERVICES;
+export type PackageVaccine = keyof typeof PACKAGE_VACCINES;
+
 /** Default procedure code for an animal, e.g. CAT_SPAY / DOG_NEUTER. */
 export function procedureCode(a: Pick<Animal, "species" | "sex">): string | null {
-  if (a.sex === "UNKNOWN") return null;
+  if (a.sex === "UNKNOWN" || a.species === "OTHER") return null;
   return `${a.species}_${a.sex === "FEMALE" ? "SPAY" : "NEUTER"}`;
 }
 
-/** Adds the price-list procedure charge to a newly registered animal. */
+type Selectable = Pick<Animal, "species" | "sex" | "requestedVaccines" | "requestedServices">;
+
+/** Every price-list code an animal's registration choices add to its bill. */
+export function autoChargeCodes(a: Selectable): string[] {
+  const codes: string[] = [];
+  const proc = procedureCode(a);
+  if (proc) codes.push(proc);
+  for (const v of a.requestedVaccines) {
+    const pv = PACKAGE_VACCINES[v as PackageVaccine];
+    if (pv) codes.push(pv.code);
+  }
+  for (const s of a.requestedServices) if (s in ADDITIONAL_SERVICES) codes.push(s);
+  return codes;
+}
+
+const KIND_BY_CODE = (code: string) =>
+  code.endsWith("_VACCINE") ? "VACCINE" : code.endsWith("_SPAY") || code.endsWith("_NEUTER") ? "PROCEDURE" : "MEDICATION";
+
+async function addCodes(tx: Tx, animal: Animal, codes: string[], createdById: string) {
+  if (!codes.length) return;
+  const rules = await tx.priceRule.findMany({ where: { code: { in: codes }, active: true } });
+  for (const code of codes) {
+    const rule = rules.find((r) => r.code === code);
+    if (!rule) continue;
+    await tx.charge.create({
+      data: {
+        organizationId: animal.organizationId,
+        eventId: animal.eventId,
+        animalId: animal.id,
+        kind: KIND_BY_CODE(code) as "PROCEDURE" | "VACCINE" | "MEDICATION",
+        description: rule.description,
+        amountCents: rule.amountCents,
+        priceRuleCode: rule.code,
+        createdById,
+      },
+    });
+  }
+}
+
+/** Adds the price-list charges for a newly registered animal (surgery, vaccines, services). */
 export async function addDefaultCharges(tx: Tx, animal: Animal, createdById: string) {
-  const code = procedureCode(animal);
-  if (!code) return;
-  const rule = await tx.priceRule.findFirst({ where: { code, active: true } });
-  if (!rule) return;
-  await tx.charge.create({
-    data: {
-      organizationId: animal.organizationId,
-      eventId: animal.eventId,
-      animalId: animal.id,
-      kind: "PROCEDURE",
-      description: rule.description,
-      amountCents: rule.amountCents,
-      priceRuleCode: rule.code,
-      createdById,
-    },
-  });
+  await addCodes(tx, animal, autoChargeCodes(animal), createdById);
+}
+
+/**
+ * After an edit: removes automatic charges for choices that were dropped and adds
+ * ones for new choices. Lines that didn't change (including any price an admin
+ * adjusted on them) are left alone.
+ */
+export async function syncAutoCharges(tx: Tx, before: Selectable, after: Animal, userId: string) {
+  const oldCodes = new Set(autoChargeCodes(before));
+  const newCodes = new Set(autoChargeCodes(after));
+  const removed = [...oldCodes].filter((c) => !newCodes.has(c));
+  const added = [...newCodes].filter((c) => !oldCodes.has(c));
+  if (removed.length) await tx.charge.deleteMany({ where: { animalId: after.id, priceRuleCode: { in: removed } } });
+  await addCodes(tx, after, added, userId);
 }
 
 export type OrgPaymentStatus = "UNPAID" | "PENDING" | "PAID" | "FAILED";

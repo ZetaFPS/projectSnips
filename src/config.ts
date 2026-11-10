@@ -27,9 +27,10 @@ const schema = z.object({
   TWILIO_ACCOUNT_SID: z.string().optional().default(""),
   TWILIO_AUTH_TOKEN: z.string().optional().default(""),
   TWILIO_FROM_NUMBER: z.string().optional().default(""),
-  CLINIC_NAME: z.string().default("Lebanon Veterinary Hospital"),
-  CLINIC_ADDRESS: z.string().default(""),
-  CLINIC_PHONE: z.string().default(""),
+  // Printed on certificates, surgical records and quotes. Blank values fall back to these.
+  CLINIC_NAME: z.string().optional().transform((v) => v?.trim() || "Lebanon Veterinary Hospital, LLC"),
+  CLINIC_ADDRESS: z.string().optional().transform((v) => v?.trim() || "920 Trumbull Highway, Lebanon, CT 06249"),
+  CLINIC_PHONE: z.string().optional().transform((v) => v?.trim() || "(860) 642-7936"),
 });
 
 const parsed = schema.parse(process.env);

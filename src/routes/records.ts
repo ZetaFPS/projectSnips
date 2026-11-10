@@ -9,14 +9,16 @@ import { badRequest, forbidden, notFound } from "../lib/errors.js";
 import { voucher } from "../lib/format.js";
 import { publish } from "../lib/realtime.js";
 import { getFile, putFile } from "../lib/storage.js";
-import { rabiesCertificate } from "../services/pdf.js";
+import { animalInclude, rabiesCertificatesPdf } from "../services/documents.js";
 import { dateStr, idParam, optStr, parse, scopedAnimal } from "./_util.js";
 
 const vaccineBody = z.object({
   type: z.enum(["RABIES", "FVRCP", "FELV", "DHPP", "BORDETELLA", "OTHER"]),
   source: z.enum(["ADMINISTERED_HERE", "PRIOR_RECORD"]),
+  vaccineName: optStr,
   manufacturer: optStr,
   productName: optStr,
+  vaccineKind: optStr,
   lotNumber: optStr,
   lotExpiration: dateStr.optional().nullable(),
   serialNumber: optStr,
@@ -79,13 +81,11 @@ export default async function recordRoutes(app: FastifyInstance) {
   // Standardized rabies certificate, filled from the animal + vaccination record.
   // GET streams it; POST (clinic) also files a copy on the animal's record.
   const certificate = async (vaccinationId: string) => {
-    const v = await prisma.vaccination.findUniqueOrThrow({
-      where: { id: vaccinationId },
-      include: { animal: { include: { organization: true, event: true } } },
-    });
+    const v = await prisma.vaccination.findUniqueOrThrow({ where: { id: vaccinationId } });
     if (v.type !== "RABIES") throw badRequest("Certificates are generated for rabies vaccinations");
-    const pdf = await rabiesCertificate(v.animal, v);
-    return { pdf, v, filename: `Rabies-${voucher(v.animal.voucherSeq)}-${v.animal.name.replace(/[^\w-]+/g, "_")}.pdf` };
+    const animal = await prisma.animal.findUniqueOrThrow({ where: { id: v.animalId }, include: animalInclude });
+    const pdf = await rabiesCertificatesPdf([animal], v.id);
+    return { pdf, v, filename: `Rabies-${voucher(animal.voucherSeq)}-${animal.name.replace(/[^w-]+/g, "_")}.pdf` };
   };
 
   app.get("/api/vaccinations/:id/certificate.pdf", async (req, reply) => {

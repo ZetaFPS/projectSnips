@@ -21,6 +21,8 @@ export async function billView(main, { id: orgId }) {
       <div class="row">
         <button class="btn" data-pdf="quote">Quote PDF</button>
         <button class="btn" data-pdf="invoice">Invoice PDF</button>
+        ${clinic ? `<button class="btn" data-batch="rabies-certificates">🖨 All rabies certificates</button>
+          <button class="btn" data-batch="surgical-records">🖨 All surgical records</button>` : ""}
       </div>
     </div>
 
@@ -67,12 +69,23 @@ export async function billView(main, { id: orgId }) {
         <dt>Main contact</dt><dd>${esc(org.contactName)} · <a href="tel:${esc(org.contactPhone)}">${esc(org.contactPhone)}</a></dd>
         <dt>Pickup person</dt><dd>${org.pickupName || org.pickupPhone ? `${esc(org.pickupName ?? "")} ${org.pickupPhone ? `· <a href="tel:${esc(org.pickupPhone)}">${esc(org.pickupPhone)}</a>` : ""}` : "Same as main contact"}</dd>
         <dt>Email</dt><dd>${esc(org.contactEmail ?? "—")}</dd>
+        <dt>Billing</dt><dd>${org.billingName || org.billingEmail ? esc([org.billingName, org.billingEmail].filter(Boolean).join(" · ")) : "Same as main contact"}</dd>
+        <dt>Cornerstone client ID</dt><dd>${esc(org.cornerstoneClientId ?? "—")} <button class="linkbtn small" id="edit-csid">${org.cornerstoneClientId ? "change" : "add"}</button></dd>
         <dt>Address</dt><dd>${esc(org.address ?? "—")}</dd>
         <dt>Logins</dt><dd>${(org.users ?? []).map((u) => esc(u.email ?? u.phone)).join(", ") || "—"}</dd>
       </dl></div>` : ""}`;
 
   const reload = () => billView(main, { id: orgId });
   main.querySelectorAll("tr[data-href]").forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
+  main.querySelectorAll("[data-batch]").forEach((btn) => (btn.onclick = () =>
+    act(btn, () => download(`/api/exports/${btn.dataset.batch}.pdf?eventId=${ev.id}&organizationId=${orgId}`))));
+  $("#edit-csid", main)?.addEventListener("click", async () => {
+    const d = await modal({
+      title: "Cornerstone client ID",
+      body: field("Client ID in Cornerstone", `<input name="cornerstoneClientId" data-empty="null" value="${esc(org.cornerstoneClientId ?? "")}">`, "Printed on this organization's rabies certificates."),
+    });
+    if (d) act(null, async () => { await patch(`/api/organizations/${orgId}`, { cornerstoneClientId: d.cornerstoneClientId ?? null }); await reload(); }, "Saved");
+  });
   main.querySelectorAll("[data-pdf]").forEach((btn) => (btn.onclick = () => act(btn, () => download(`${base}/quote.pdf?kind=${btn.dataset.pdf}`))));
 
   $("#pay", main)?.addEventListener("click", (e) => act(e.currentTarget, async () => {
@@ -118,6 +131,8 @@ export async function billView(main, { id: orgId }) {
           ${field("Main contact phone", `<input name="contactPhone" required value="${esc(org.contactPhone)}">`)}
           ${field("Pickup person", `<input name="pickupName" data-empty="null" value="${esc(org.pickupName ?? "")}">`)}
           ${field("Pickup phone", `<input name="pickupPhone" data-empty="null" value="${esc(org.pickupPhone ?? "")}">`)}
+          ${field("Billing contact", `<input name="billingName" data-empty="null" value="${esc(org.billingName ?? "")}">`)}
+          ${field("Billing email", `<input name="billingEmail" type="email" data-empty="null" value="${esc(org.billingEmail ?? "")}">`)}
         </div>
         ${field("Email", `<input name="contactEmail" type="email" data-empty="null" value="${esc(org.contactEmail ?? "")}">`)}
         ${field("Address", `<input name="address" data-empty="null" value="${esc(org.address ?? "")}">`)}

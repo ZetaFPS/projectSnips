@@ -25,6 +25,72 @@ export const payBadge = (k) => `<span class="badge pay-${esc(k)}">${esc(k[0] + k
 export const orgTag = (o) => `<span class="org-tag"><span class="dot" style="background:${esc(o.color)}"></span>${esc(o.name)}</span>`;
 
 export const SEX = { FEMALE: "Female", MALE: "Male", UNKNOWN: "Unknown" };
+
+// From the SNIPs Surgery Intake Form. Prices come from the clinic's price list.
+export const PACKAGE_VACCINES = [
+  { key: "RABIES", code: "RABIES_VACCINE", label: "Rabies", species: ["CAT", "DOG"] },
+  { key: "FVRCP", code: "FVRCP_VACCINE", label: "Feline distemper (FVRCP)", species: ["CAT"] },
+  { key: "DHPP", code: "DHPP_VACCINE", label: "Canine distemper (DHLPP)", species: ["DOG"] },
+];
+export const MAX_VACCINES = 2;
+export const SERVICES = [
+  { code: "MICROCHIP_LVH", label: "Implant microchip: LVH provides chip", group: "microchip", species: ["CAT", "DOG"] },
+  { code: "MICROCHIP_RESCUE", label: "Implant microchip: rescue provides chip", group: "microchip", species: ["CAT", "DOG"] },
+  { code: "TATTOO", label: "Tattoo: single line on abdomen", group: "tattoo", species: ["CAT", "DOG"] },
+  { code: "FELV_FIV_LVH", label: "FeLV/FIV test: LVH provides test", group: "felv", species: ["CAT"] },
+  { code: "FELV_FIV_RESCUE", label: "FeLV/FIV test: rescue provides test", group: "felv", species: ["CAT"] },
+  { code: "HEARTWORM_SNAP", label: "Heartworm SNAP test", group: "heartworm", species: ["DOG"] },
+];
+export const vaccineLabel = (k) => PACKAGE_VACCINES.find((v) => v.key === k)?.label ?? k;
+export const serviceLabel = (c) => SERVICES.find((s) => s.code === c)?.label ?? c;
+
+export const ECOLLAR_NOTICE =
+  "To reduce the risk of self-injury and/or damage to the surgical site, SNIPs will provide a hard plastic e-collar that all dogs and domestic cats should wear after surgery, and I understand that this is recommended.";
+export const HOSPITAL_DISCLOSURES = [
+  "The above pet/animal, to my knowledge, has not been injured or in an accident in the past 30 days.",
+  "The nature of these procedures has been explained to me, and I understand the risks associated with anesthesia.",
+  "I understand that this is a DNR program, meaning that all reasonable life saving measures are always attempted as the welfare of the animal is at the forefront of the care that we provide but that extensive lifesaving measures (CPR) are not authorized.",
+  "I understand that the Lebanon Veterinary Hospital is NOT a 24-hour facility.",
+  "I understand that I will be given after-care instructions that will need to be passed on to whomever will care for the pet/animal post-operatively.",
+];
+
+/** Vaccine + service checkboxes for one animal (shared by the add form and the edit dialog). */
+export function intakeChoices(species, chosenVax = [], chosenSvc = [], prices = {}) {
+  const priceTag = (code) => (prices[code] == null ? "" : prices[code] === 0 ? " · included" : ` · ${money(prices[code])}`);
+  const vax = PACKAGE_VACCINES.filter((v) => v.species.includes(species));
+  const svc = SERVICES.filter((s) => s.species.includes(species));
+  return `
+    <fieldset class="choices" data-vaccines>
+      <legend>Vaccines <span class="muted small">(choose up to ${MAX_VACCINES}, included in the SNIPs package)</span></legend>
+      ${vax.length ? vax.map((v) => {
+          const on = chosenVax.includes(v.key);
+          const full = !on && chosenVax.filter((k) => vax.some((x) => x.key === k)).length >= MAX_VACCINES;
+          return `<label class="check"><input type="checkbox" name="vax" value="${v.key}" ${on ? "checked" : ""} ${full ? "disabled" : ""}> ${esc(v.label)}</label>`;
+        }).join("")
+        : `<span class="muted small">Ask the clinic about vaccines for this species.</span>`}
+    </fieldset>
+    <fieldset class="choices" data-services>
+      <legend>Additional services <span class="muted small">(optional, extra cost)</span></legend>
+      ${svc.length ? svc.map((s) => `<label class="check"><input type="checkbox" name="svc" value="${s.code}" data-group="${s.group}" ${chosenSvc.includes(s.code) ? "checked" : ""}> ${esc(s.label)}<span class="muted small">${priceTag(s.code)}</span></label>`).join("")
+        : `<span class="muted small">None for this species.</span>`}
+    </fieldset>`;
+}
+/** Keeps intake checkboxes valid: max 2 vaccines; one option per service group. */
+document.addEventListener("change", (e) => {
+  const box = e.target;
+  if (box.name === "vax") {
+    const all = $$('input[name="vax"]', box.closest("[data-vaccines]"));
+    const on = all.filter((x) => x.checked);
+    all.forEach((x) => { x.disabled = !x.checked && on.length >= MAX_VACCINES; });
+  }
+  if (box.name === "svc" && box.checked) {
+    $$(`input[name="svc"][data-group="${box.dataset.group}"]`, box.closest("[data-services]")).forEach((x) => { if (x !== box) x.checked = false; });
+  }
+});
+export const readChoices = (root) => ({
+  requestedVaccines: $$('input[name="vax"]:checked', root).map((x) => x.value),
+  requestedServices: $$('input[name="svc"]:checked', root).map((x) => x.value),
+});
 export const SPECIES = { CAT: "Cat", DOG: "Dog", OTHER: "Other" };
 export const ALTER = {
   INTACT: "Not yet altered", SPAYED: "Spayed", NEUTERED: "Neutered", ALREADY_ALTERED: "Already altered (arrived fixed)", NOT_PERFORMED: "Not performed (see notes)",
@@ -58,7 +124,7 @@ export async function act(button, fn, okMsg) {
 export function readForm(form) {
   const out = {};
   for (const el of form.elements) {
-    if (!el.name || el.disabled) continue;
+    if (!el.name || el.disabled || el.closest(".choices")) continue; // intake checkboxes: see readChoices()
     if (el.type === "checkbox") { out[el.name] = el.checked; continue; }
     if (el.type === "radio" && !el.checked) continue;
     const v = el.value.trim();

@@ -33,6 +33,9 @@ export const orgFields = z.object({
   address: optStr,
   notes: optStr,
   notifyEachAnimal: z.boolean().optional(),
+  // Intake form: "Who is responsible for billing?"
+  billingName: optStr,
+  billingEmail: z.string().trim().email().optional().nullable(),
 });
 
 const publicUser = (u: { id: string; name: string; email: string | null; phone: string | null; role: string; organizationId: string | null }) => ({

@@ -1,7 +1,6 @@
 import PDFDocument from "pdfkit";
-import type { Animal, Organization, Vaccination, Event } from "@prisma/client";
 import { config } from "../config.js";
-import { dollars, isoDate, voucher } from "../lib/format.js";
+import { dollars } from "../lib/format.js";
 import type { OrgBill } from "./billing.js";
 
 function render(build: (doc: PDFKit.PDFDocument) => void): Promise<Buffer> {
@@ -36,57 +35,6 @@ function grid(doc: PDFKit.PDFDocument, section: string, pairs: [string, string][
   });
   doc.x = 50;
   doc.y = top + Math.ceil(pairs.length / 2) * 30 + 10;
-}
-
-/**
- * Standardized rabies vaccination certificate, laid out after the NASPHV
- * "Rabies Vaccination Certificate" (Form 51) fields. Printed and signed by the
- * veterinarian (FR-005). Verify against current CT requirements before go-live.
- */
-export function rabiesCertificate(
-  a: Animal & { organization: Organization; event: Event },
-  v: Vaccination,
-): Promise<Buffer> {
-  return render((doc) => {
-    header(doc, "Rabies Vaccination Certificate");
-    doc.font("Helvetica").fontSize(9).text(`Certificate for voucher ${voucher(a.voucherSeq)}  ·  Tag # ${v.rabiesTagNumber ?? "—"}`, { align: "center" }).moveDown();
-
-    grid(doc, "Owner / Responsible organization", [
-      ["Name", a.organization.name],
-      ["Contact", a.organization.contactName],
-      ["Address", a.organization.address ?? ""],
-      ["Phone", a.organization.contactPhone],
-    ]);
-    grid(doc, "Animal", [
-      ["Name", a.name],
-      ["Species", a.species],
-      ["Sex", `${a.sex}${["SPAYED", "NEUTERED", "ALREADY_ALTERED"].includes(a.alterStatus) ? " (altered)" : ""}`],
-      ["Age", a.ageText ?? (a.ageMonths != null ? `${a.ageMonths} months` : "")],
-      ["Breed", a.breed ?? ""],
-      ["Color / Markings", a.color ?? ""],
-      ["Weight (lbs)", a.weightLbs?.toString() ?? ""],
-      ["Microchip", a.microchip ?? ""],
-    ]);
-    grid(doc, "Vaccine", [
-      ["Manufacturer", v.manufacturer ?? ""],
-      ["Product", v.productName ?? ""],
-      ["Serial / Lot #", [v.serialNumber, v.lotNumber].filter(Boolean).join(" / ")],
-      ["Lot expiration", isoDate(v.lotExpiration)],
-      ["Date vaccinated", isoDate(v.dateAdministered)],
-      ["Duration", v.durationYears ? `${v.durationYears} year` : ""],
-      ["Next vaccination due by", isoDate(v.nextDueDate)],
-      ["Route / Site", [v.route, v.site].filter(Boolean).join(" / ")],
-    ]);
-    grid(doc, "Veterinarian", [
-      ["Veterinarian", v.veterinarianName ?? ""],
-      ["License #", v.vetLicenseNumber ?? ""],
-    ]);
-    doc.moveDown(2);
-    const y = doc.y;
-    doc.moveTo(50, y).lineTo(330, y).strokeColor("#000").lineWidth(1).stroke();
-    doc.moveTo(370, y).lineTo(562, y).stroke();
-    doc.fontSize(8).fillColor("#333").text("Veterinarian signature", 50, y + 4).text("Date", 370, y + 4);
-  });
 }
 
 export function quotePdf(bill: OrgBill, eventName: string, kind: "Quote" | "Invoice"): Promise<Buffer> {

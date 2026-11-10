@@ -102,9 +102,8 @@ if (existing) {
   console.log(`\nCreated ${user.role} account ${user.email}.`);
 }
 
-if ((await prisma.priceRule.count()) === 0) {
-  await prisma.priceRule.createMany({ data: DEFAULT_PRICE_RULES.map((r) => ({ ...r })) });
-  console.log("Added the starting price list (placeholder amounts; edit them under Settings > Prices).");
-}
+// Add any missing price-list items (existing prices are never changed).
+const added = await prisma.priceRule.createMany({ data: DEFAULT_PRICE_RULES.map((r) => ({ ...r })), skipDuplicates: true });
+if (added.count) console.log(`Added ${added.count} price-list items from the intake form (edit them under Settings > Prices).`);
 console.log("You can now log in with this email and password.\n");
 await prisma.$disconnect();

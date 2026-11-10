@@ -43,9 +43,5 @@ services:
         sync: false
       - key: TWILIO_FROM_NUMBER
         sync: false
-      - key: CLINIC_NAME
-        value: Lebanon Veterinary Hospital
-      - key: CLINIC_ADDRESS
-        sync: false
-      - key: CLINIC_PHONE
-        sync: false
+      # Clinic name/address/phone on documents default to LVH's (see src/config.ts);
+      # add CLINIC_NAME / CLINIC_ADDRESS / CLINIC_PHONE in Render only to override them.

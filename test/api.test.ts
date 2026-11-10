@@ -24,6 +24,7 @@ beforeAll(async () => {
 });
 
 const PAWS = "Paws & Claws Rescue", ACS = "Lebanon Animal Control", WH = "Whisker Haven";
+const ACK = { ecollarInitials: "MP", disclosuresName: "Morgan Price" };
 
 function multipart(fields: Record<string, string>, file: { name: string; type: string; data: Buffer }) {
   const boundary = "----snipsTest" + Date.now();
@@ -110,6 +111,7 @@ describe("registration", () => {
   it("batch-registers cats with vouchers and price-list charges", async () => {
     const res = await whiskers.post("/api/animals/batch", {
       eventId,
+      acknowledgements: ACK,
       animals: [
         { name: "Sprout", sex: "FEMALE", ageText: "6 months", weightLbs: 5.5, color: "Tabby" },
         { name: "Bean", sex: "MALE", ageText: "~1 yr", weightLbs: 8 },
@@ -121,8 +123,8 @@ describe("registration", () => {
     const [sprout, bean, mystery] = await Promise.all(
       res.body.map((a: any) => prisma.charge.findMany({ where: { animalId: a.id } })),
     );
-    expect(sprout[0].amountCents).toBe(7500);
-    expect(bean[0].amountCents).toBe(5500);
+    expect(sprout[0].amountCents).toBe(16000); // intake form: feline spay $160
+    expect(bean[0].amountCents).toBe(12000); // feline neuter $120
     expect(mystery).toHaveLength(0); // sex unknown -> admin prices it
 
     // Correcting sex swaps the procedure charge.
@@ -301,7 +303,8 @@ describe("Cornerstone and exports", () => {
 
     const csv = await admin.get(`/api/exports/animals.csv?eventId=${eventId}`);
     const text = csv.raw.body;
-    expect(text).toContain("Voucher #");
+    expect(text).toContain("Snips voucher #");
+    expect(text).toContain("CT voucher #");
     expect(text).toContain("Mittens");
     const xlsx = await admin.get(`/api/exports/animals.xlsx?eventId=${eventId}`);
     expect(xlsx.raw.rawPayload.subarray(0, 2).toString()).toBe("PK");

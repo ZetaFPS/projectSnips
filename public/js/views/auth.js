@@ -41,7 +41,13 @@ export function signupView(main) {
         ${field("Type", `<select name="type"><option value="RESCUE">Rescue</option><option value="ANIMAL_CONTROL">Animal control</option><option value="OTHER">Other</option></select>`)}
         ${field('Main contact name <span class="req">*</span>', `<input name="contactName" autocomplete="name" required>`)}
         ${field('Main contact cell phone <span class="req">*</span>', `<input name="contactPhone" type="tel" autocomplete="tel" required placeholder="(860) 555-0123">`, "We text this number when your animals are ready for pickup.")}
-        ${field("Address", `<input name="address" autocomplete="street-address">`)}
+        ${field('Mailing address <span class="req">*</span>', `<input name="address" autocomplete="street-address" required placeholder="Street, Town, CT ZIP">`, "No PO boxes. Printed on rabies certificates.")}
+        ${field("Contact email", `<input name="contactEmail" type="email" autocomplete="email">`, "Leave blank to use your login email.")}
+        <h3>Who is responsible for billing?</h3>
+        <div class="grid grid-2">
+          ${field("Name", `<input name="billingName">`, "If different from the main contact.")}
+          ${field("Email", `<input name="billingEmail" type="email">`)}
+        </div>
         <h3>Your login</h3>
         ${field('Email <span class="req">*</span>', `<input name="email" type="email" autocomplete="email" required>`)}
         ${field('Password <span class="req">*</span>', `<input name="password" type="password" autocomplete="new-password" minlength="10" required>`, "At least 10 characters.")}
@@ -54,7 +60,10 @@ export function signupView(main) {
     const d = readForm(e.target);
     act(e.submitter, async () => {
       const r = await post("/api/auth/register-org", {
-        organization: { name: d.name, type: d.type, contactName: d.contactName, contactPhone: d.contactPhone, address: d.address },
+        organization: {
+          name: d.name, type: d.type, contactName: d.contactName, contactPhone: d.contactPhone, address: d.address,
+          contactEmail: d.contactEmail ?? d.email, billingName: d.billingName, billingEmail: d.billingEmail,
+        },
         user: { name: d.contactName, email: d.email, password: d.password },
       });
       tokenStore.set(r.token);

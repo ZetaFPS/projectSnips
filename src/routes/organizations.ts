@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "../db.js";
 import { isClinic, orgScope, requireAdmin, requireUser } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
-import { notFound } from "../lib/errors.js";
+import { forbidden, notFound } from "../lib/errors.js";
 import { publish } from "../lib/realtime.js";
 import { orgFields } from "./auth.js";
 import { assertOrgAccess, idParam, parse } from "./_util.js";
@@ -36,8 +36,15 @@ export default async function organizationRoutes(app: FastifyInstance) {
     const u = requireUser(req);
     const { id } = parse(idParam, req.params);
     assertOrgAccess(u, id);
-    const data = parse(orgFields.partial().extend({ color: z.string().regex(/^#[0-9a-f]{6}$/i).optional() }), req.body);
+    const data = parse(
+      orgFields.partial().extend({
+        color: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
+        cornerstoneClientId: z.string().trim().max(50).optional().nullable(),
+      }),
+      req.body,
+    );
     if (data.color) requireAdmin(req);
+    if (data.cornerstoneClientId !== undefined && !isClinic(u)) throw forbidden("Only the clinic can set the Cornerstone client ID");
     const before = await prisma.organization.findUnique({ where: { id } });
     if (!before) throw notFound("Organization");
     const org = await prisma.organization.update({ where: { id }, data });

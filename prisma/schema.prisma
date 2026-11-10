@@ -61,22 +61,27 @@ enum OrgType {
 }
 
 model Organization {
-  id           String  @id @default(cuid())
-  name         String
-  type         OrgType @default(RESCUE)
-  color        String // hex color used for org identification across the UI
-  contactName  String
-  contactPhone String // primary contact, E.164 — receives "all done" SMS
-  contactEmail String?
-  pickupName   String? // designated pickup person, if different
-  pickupPhone  String?
-  address      String?
-  notes        String?
+  id                  String   @id @default(cuid())
+  name                String
+  type                OrgType  @default(RESCUE)
+  color               String // hex color used for org identification across the UI
+  contactName         String
+  contactPhone        String // primary contact, E.164 — receives "all done" SMS
+  contactEmail        String?
+  pickupName          String? // designated pickup person, if different
+  pickupPhone         String?
+  address             String?
+  notes               String?
   // When true, SMS goes out for each animal as it becomes ready; the
   // "all animals ready" SMS (FR-004) is always sent regardless.
-  notifyEachAnimal Boolean  @default(false)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  notifyEachAnimal    Boolean  @default(false)
+  // Intake form: "Who is responsible for billing?"
+  billingName         String?
+  billingEmail        String?
+  // Client ID in Cornerstone (entered by the clinic; printed on rabies certificates)
+  cornerstoneClientId String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
   users         User[]
   animals       Animal[]
@@ -201,18 +206,31 @@ model Animal {
   location     String? // where in the clinic right now (holding, prep, OR, recovery…)
   notes        String? // intake notes from the shelter
 
+  // ── SNIPs Surgery Intake Form fields ──
+  feral                Boolean   @default(false) // felines: ferals are ear tipped at no cost
+  markings             String?
+  birthDate            DateTime? @db.Date
+  ctVoucherNumber      String? // CT voucher (deducted from invoice); clinic can add/edit anytime
+  requestedVaccines    String[]  @default([]) // up to 2 included: RABIES, FVRCP (cats), DHPP (dogs)
+  requestedServices    String[]  @default([]) // PriceRule codes for additional services
+  ecollarAckInitials   String? // "I acknowledge that I have read the Notice about E-Collars"
+  ecollarAckAt         DateTime?
+  disclosuresAckName   String? // "I acknowledge that I have read the Hospital Disclosures" (typed signature)
+  disclosuresAckAt     DateTime?
+  cornerstonePatientId String? // Patient ID in Cornerstone
+
   status      AnimalStatus @default(REGISTERED)
   alterStatus AlterStatus  @default(INTACT)
   earTipped   Boolean      @default(false)
 
-  checkedInAt   DateTime?
-  completedAt   DateTime?
-  readyAt       DateTime?
-  pickedUpAt    DateTime?
-  voidedAt      DateTime? // soft delete; record retained
-  voidedReason  String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  checkedInAt  DateTime?
+  completedAt  DateTime?
+  readyAt      DateTime?
+  pickedUpAt   DateTime?
+  voidedAt     DateTime? // soft delete; record retained
+  voidedReason String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 
   charges        Charge[]
   vaccinations   Vaccination[]
@@ -220,6 +238,7 @@ model Animal {
   medicalNotes   MedicalNote[]
   controlledUses ControlledSubstanceEntry[]
   statusHistory  StatusChange[]
+  surgicalReport SurgicalReport?
 
   @@index([organizationId, eventId])
   @@index([eventId, status])
@@ -242,14 +261,14 @@ model StatusChange {
 
 // Append-only clinical notes (corrections are new notes referencing the old one).
 model MedicalNote {
-  id          String   @id @default(cuid())
-  animalId    String
-  animal      Animal   @relation(fields: [animalId], references: [id])
-  authorId    String
-  kind        String   @default("NOTE") // NOTE, SURGERY, TREATMENT, CORRECTION
-  body        String
-  correctsId  String?
-  createdAt   DateTime @default(now())
+  id         String   @id @default(cuid())
+  animalId   String
+  animal     Animal   @relation(fields: [animalId], references: [id])
+  authorId   String
+  kind       String   @default("NOTE") // NOTE, SURGERY, TREATMENT, CORRECTION
+  body       String
+  correctsId String?
+  createdAt  DateTime @default(now())
 
   @@index([animalId])
 }
@@ -274,8 +293,10 @@ model Vaccination {
   animal           Animal        @relation(fields: [animalId], references: [id])
   type             VaccineType
   source           VaccineSource
-  manufacturer     String?
-  productName      String?
+  vaccineName      String? // as printed on the certificate, e.g. "SNIPS Rabies Vaccine"
+  manufacturer     String? // "Producer" on the certificate, e.g. ELANCO
+  productName      String? // "Brand", e.g. RABVAC 1
+  vaccineKind      String? // "Type", e.g. Killed Virus
   lotNumber        String?
   lotExpiration    DateTime?     @db.Date
   serialNumber     String?
@@ -328,38 +349,38 @@ model Document {
 // and CT DCP before go-live.
 
 model DrugContainer {
-  id                  String    @id @default(cuid())
-  drugName            String // e.g. "Ketamine HCl"
-  schedule            String // "II", "III", "IV", "V"
-  concentrationMgPerMl Decimal  @db.Decimal(10, 3)
-  initialVolumeMl     Decimal   @db.Decimal(10, 3)
-  lotNumber           String
-  expirationDate      DateTime  @db.Date
-  bottleLabel         String? // internal bottle #
-  openedAt            DateTime  @default(now())
-  closedAt            DateTime?
-  createdById         String
+  id                   String    @id @default(cuid())
+  drugName             String // e.g. "Ketamine HCl"
+  schedule             String // "II", "III", "IV", "V"
+  concentrationMgPerMl Decimal   @db.Decimal(10, 3)
+  initialVolumeMl      Decimal   @db.Decimal(10, 3)
+  lotNumber            String
+  expirationDate       DateTime  @db.Date
+  bottleLabel          String? // internal bottle #
+  openedAt             DateTime  @default(now())
+  closedAt             DateTime?
+  createdById          String
 
   entries ControlledSubstanceEntry[]
 }
 
 // Append-only. A mistake is fixed with a CORRECTION entry, never an edit.
 model ControlledSubstanceEntry {
-  id              String        @id @default(cuid())
-  containerId     String
-  container       DrugContainer @relation(fields: [containerId], references: [id])
-  animalId        String?
-  animal          Animal?       @relation(fields: [animalId], references: [id])
-  kind            String        @default("ADMINISTER") // ADMINISTER, WASTE, CORRECTION, ADJUSTMENT
-  doseMg          Decimal?      @db.Decimal(10, 3)
-  volumeMl        Decimal       @db.Decimal(10, 3) // volume removed from container (negative for corrections that add back)
-  route           String?
-  administeredAt  DateTime      @default(now())
+  id               String        @id @default(cuid())
+  containerId      String
+  container        DrugContainer @relation(fields: [containerId], references: [id])
+  animalId         String?
+  animal           Animal?       @relation(fields: [animalId], references: [id])
+  kind             String        @default("ADMINISTER") // ADMINISTER, WASTE, CORRECTION, ADJUSTMENT
+  doseMg           Decimal?      @db.Decimal(10, 3)
+  volumeMl         Decimal       @db.Decimal(10, 3) // volume removed from container (negative for corrections that add back)
+  route            String?
+  administeredAt   DateTime      @default(now())
   administeredById String
-  witnessName     String?
-  notes           String?
-  correctsId      String?
-  createdAt       DateTime      @default(now())
+  witnessName      String?
+  notes            String?
+  correctsId       String?
+  createdAt        DateTime      @default(now())
 
   @@index([containerId])
   @@index([animalId])
@@ -432,6 +453,42 @@ model Notification {
   createdAt      DateTime           @default(now())
 
   @@index([organizationId])
+}
+
+// ─── Surgical record (one per animal; filled out by clinic staff) ───────────────
+// Mirrors the "SNIPs Surgical Record" form. Editable (changes are audited), never deleted.
+model SurgicalReport {
+  id               String    @id @default(cuid())
+  animalId         String    @unique
+  animal           Animal    @relation(fields: [animalId], references: [id])
+  surgeryDate      DateTime? @db.Date
+  procedure        String? // SPAY, NEUTER, NONE
+  updatedWeightLbs Decimal?  @db.Decimal(6, 2)
+  ttdexMl          Decimal?  @db.Decimal(8, 3) // TTDex, mL IM
+  anesthesiaNotes  String? // e.g. masked isoflurane, multiparameter monitoring - uneventful
+  procedureNotes   String? // e.g. Routine procedure
+  atipamezoleMl    Decimal?  @db.Decimal(8, 3) // Atipamezole HCl 5 mg/mL, mL IM
+  nsaidMl          Decimal?  @db.Decimal(8, 3) // NSAID, mL SQ
+  otherPostOp      String?
+  vaccinesGiven    String?
+  tattoo           Boolean   @default(false)
+  earTip           Boolean   @default(false)
+  felvFivTest      String? // result, e.g. "Negative/Negative"
+  microchipNumber  String?
+  otherNotes       String?
+  recoveryNotes    String?
+  technicianName   String?
+  veterinarianName String?
+  updatedById      String
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+// Clinic-wide settings, e.g. default rabies vaccine details printed on certificates.
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
 }
 
 // ─── Audit (NFR-007) ─────────────────────────────────────────────────────────

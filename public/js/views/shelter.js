@@ -64,7 +64,12 @@ export async function profileView(main) {
         ${field("Pickup person (if different)", `<input name="pickupName" data-empty="null" value="${esc(org.pickupName ?? "")}">`)}
         ${field("Pickup person's cell", `<input name="pickupPhone" type="tel" data-empty="null" value="${esc(org.pickupPhone ?? "")}">`, "Also gets the pickup text.")}
       </div>
-      ${field("Address", `<input name="address" data-empty="null" value="${esc(org.address ?? "")}">`)}
+      ${field("Mailing address (no PO boxes)", `<input name="address" data-empty="null" value="${esc(org.address ?? "")}">`, "Printed on rabies certificates.")}
+      <h3 style="margin-top:8px">Who is responsible for billing?</h3>
+      <div class="grid grid-2">
+        ${field("Billing contact name", `<input name="billingName" data-empty="null" value="${esc(org.billingName ?? "")}">`)}
+        ${field("Billing email", `<input name="billingEmail" type="email" data-empty="null" value="${esc(org.billingEmail ?? "")}">`)}
+      </div>
       <label class="check"><input type="checkbox" name="notifyEachAnimal" ${org.notifyEachAnimal ? "checked" : ""}> Also text us as <em>each</em> animal becomes ready (not just when all are done)</label>
       <div><button class="btn primary big">Save</button></div>
     </form>`;

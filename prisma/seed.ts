@@ -2,7 +2,7 @@
 // retention-protected, so the seed refuses to run twice on the same DB).
 import { PrismaClient, type Sex, type AnimalStatus } from "@prisma/client";
 import { hashPassword } from "../src/lib/auth.js";
-import { addDefaultCharges } from "../src/services/billing.js";
+import { addDefaultCharges, DEFAULT_PRICE_RULES } from "../src/services/billing.js";
 import { DEV_USERS } from "./dev-users.js";
 
 const prisma = new PrismaClient();
@@ -15,18 +15,7 @@ async function main() {
     return;
   }
 
-  await prisma.priceRule.createMany({
-    data: [
-      { code: "CAT_SPAY", description: "Feline spay", species: "CAT", sex: "FEMALE", amountCents: 7500 },
-      { code: "CAT_NEUTER", description: "Feline neuter", species: "CAT", sex: "MALE", amountCents: 5500 },
-      { code: "DOG_SPAY", description: "Canine spay", species: "DOG", sex: "FEMALE", amountCents: 15000 },
-      { code: "DOG_NEUTER", description: "Canine neuter", species: "DOG", sex: "MALE", amountCents: 12000 },
-      { code: "RABIES_VACCINE", description: "Rabies vaccine", amountCents: 1500 },
-      { code: "FVRCP_VACCINE", description: "FVRCP vaccine", amountCents: 1500 },
-      { code: "MICROCHIP", description: "Microchip", amountCents: 2500 },
-      { code: "PREGNANT_SPAY", description: "Pregnant/in-heat spay surcharge", species: "CAT", sex: "FEMALE", amountCents: 2500 },
-    ],
-  });
+  await prisma.priceRule.createMany({ data: DEFAULT_PRICE_RULES.map((r) => ({ ...r })), skipDuplicates: true });
 
   const admin = await prisma.user.create({
     data: { email: DEV_USERS.admin.email, name: DEV_USERS.admin.name, role: "ADMIN", passwordHash: await hashPassword(DEV_USERS.admin.password) },
@@ -100,6 +89,8 @@ async function main() {
           organizationId: org.id, eventId: event.id, name: name as string, species: "CAT", sex: sex as Sex,
           breed: breed as string, ageText: ageText as string, weightLbs: weight as number, color: color as string,
           status, crate: `${orgData.name.slice(0, 1)}${i + 1}`,
+          requestedVaccines: ["RABIES", "FVRCP"], feral: key === "acs",
+          ecollarAckInitials: "DW", ecollarAckAt: new Date(), disclosuresAckName: du.name, disclosuresAckAt: new Date(),
           alterStatus: done ? (sex === "FEMALE" ? "SPAYED" : "NEUTERED") : "INTACT",
           earTipped: key === "acs" && done,
           checkedInAt: status === "REGISTERED" ? null : new Date(),
@@ -109,9 +100,6 @@ async function main() {
       });
       await addDefaultCharges(prisma, animal, admin.id);
       if (done) {
-        await prisma.charge.create({
-          data: { organizationId: org.id, eventId: event.id, animalId: animal.id, kind: "VACCINE", description: "Rabies vaccine", amountCents: 1500, priceRuleCode: "RABIES_VACCINE" },
-        });
         await prisma.vaccination.create({
           data: {
             animalId: animal.id, type: "RABIES", source: "ADMINISTERED_HERE", manufacturer: "Boehringer Ingelheim",

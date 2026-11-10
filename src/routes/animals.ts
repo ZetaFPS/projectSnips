@@ -7,14 +7,20 @@ import { audit } from "../lib/audit.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { parseVoucher, voucher } from "../lib/format.js";
 import { publish } from "../lib/realtime.js";
-import { addDefaultCharges, procedureCode } from "../services/billing.js";
+import {
+  ADDITIONAL_SERVICES, addDefaultCharges, MAX_PACKAGE_VACCINES, PACKAGE_VACCINES, syncAutoCharges,
+  type PackageVaccine, type ServiceCode,
+} from "../services/billing.js";
 import { onAnimalReady } from "../services/notify.js";
 import { cornerstoneFields, recordAsText } from "../services/records.js";
-import { idParam, optStr, parse, scopedAnimal } from "./_util.js";
+import { dateStr, idParam, optStr, parse, scopedAnimal } from "./_util.js";
 
 const STATUSES = ["REGISTERED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"] as const;
 
-// Fields a shelter may enter/edit.
+const vaccineCodes = Object.keys(PACKAGE_VACCINES) as [PackageVaccine, ...PackageVaccine[]];
+const serviceCodes = Object.keys(ADDITIONAL_SERVICES) as [ServiceCode, ...ServiceCode[]];
+
+// Fields a shelter may enter/edit (follows the SNIPs Surgery Intake Form).
 const shelterFields = z.object({
   name: z.string().trim().min(1).max(100),
   species: z.enum(["CAT", "DOG", "OTHER"]).default("CAT"),
@@ -27,6 +33,38 @@ const shelterFields = z.object({
   color: optStr,
   microchip: optStr,
   notes: z.string().max(4000).optional().nullable(),
+  feral: z.boolean().optional(),
+  ctVoucherNumber: optStr,
+  requestedVaccines: z.array(z.enum(vaccineCodes)).max(MAX_PACKAGE_VACCINES, `Choose up to ${MAX_PACKAGE_VACCINES} vaccines`).optional(),
+  requestedServices: z.array(z.enum(serviceCodes)).optional(),
+});
+
+/** Checks an animal's final choices against the intake form rules. */
+function checkChoices(a: { species: string; requestedVaccines: string[]; requestedServices: string[] }) {
+  const vax = new Set(a.requestedVaccines);
+  if (vax.size > MAX_PACKAGE_VACCINES) throw badRequest(`Choose up to ${MAX_PACKAGE_VACCINES} vaccines`);
+  for (const v of vax) {
+    const pv = PACKAGE_VACCINES[v as PackageVaccine];
+    if (!(pv.species as readonly string[]).includes(a.species)) throw badRequest(`${pv.label} isn't available for this species`);
+  }
+  const groups = new Set<string>();
+  for (const code of new Set(a.requestedServices)) {
+    const svc = ADDITIONAL_SERVICES[code as ServiceCode];
+    if (!(svc.species as readonly string[]).includes(a.species)) throw badRequest(`${code} isn't available for this species`);
+    if (groups.has(svc.group)) throw badRequest(`Choose only one ${svc.group === "felv" ? "FeLV/FIV" : svc.group} option`);
+    groups.add(svc.group);
+  }
+}
+const dedupe = <T extends { requestedVaccines?: string[]; requestedServices?: string[]; feral?: boolean; species?: string }>(a: T): T => ({
+  ...a,
+  ...(a.requestedVaccines ? { requestedVaccines: [...new Set(a.requestedVaccines)] } : {}),
+  ...(a.requestedServices ? { requestedServices: [...new Set(a.requestedServices)] } : {}),
+});
+
+// Intake form acknowledgements, given once for every animal in a registration.
+const acknowledgements = z.object({
+  ecollarInitials: z.string().trim().min(1, "Initial the e-collar notice").max(10),
+  disclosuresName: z.string().trim().min(2, "Type your name to sign the hospital disclosures").max(100),
 });
 
 // Additional fields only clinic staff may set.
@@ -35,6 +73,9 @@ const clinicFields = shelterFields.partial().extend({
   location: optStr,
   alterStatus: z.enum(["INTACT", "SPAYED", "NEUTERED", "ALREADY_ALTERED", "NOT_PERFORMED"]).optional(),
   earTipped: z.boolean().optional(),
+  markings: optStr,
+  birthDate: dateStr.optional().nullable(),
+  cornerstonePatientId: optStr,
 });
 
 const withVoucher = <T extends { voucherSeq: number }>(a: T) => ({ ...a, voucher: voucher(a.voucherSeq) });
@@ -89,9 +130,22 @@ export default async function animalRoutes(app: FastifyInstance) {
         eventId: z.string(),
         organizationId: z.string().optional(),
         animals: z.array(shelterFields).min(1).max(200),
+        acknowledgements: acknowledgements.optional(),
       }),
       req.body,
     );
+    // Shelters must acknowledge the e-collar notice and hospital disclosures.
+    if (!isClinic(u) && !body.acknowledgements) throw badRequest("Please read and acknowledge the e-collar notice and hospital disclosures");
+    const now = new Date();
+    const ack = body.acknowledgements
+      ? { ecollarAckInitials: body.acknowledgements.ecollarInitials, ecollarAckAt: now, disclosuresAckName: body.acknowledgements.disclosuresName, disclosuresAckAt: now }
+      : {};
+    const animalsIn = body.animals.map((a) => {
+      const d = dedupe(a);
+      const out = { ...d, feral: d.species === "CAT" ? Boolean(d.feral) : false, requestedVaccines: d.requestedVaccines ?? [], requestedServices: d.requestedServices ?? [] };
+      checkChoices(out);
+      return out;
+    });
     const organizationId = isClinic(u) ? body.organizationId : u.organizationId;
     if (!organizationId) throw badRequest("organizationId required");
     const event = await prisma.event.findUnique({ where: { id: body.eventId } });
@@ -100,8 +154,8 @@ export default async function animalRoutes(app: FastifyInstance) {
 
     const created = await prisma.$transaction(async (tx) => {
       const out = [];
-      for (const a of body.animals) {
-        const animal = await tx.animal.create({ data: { ...a, organizationId, eventId: event.id } });
+      for (const a of animalsIn) {
+        const animal = await tx.animal.create({ data: { ...a, ...ack, organizationId, eventId: event.id } });
         await addDefaultCharges(tx, animal, u.id);
         await audit(u, "animal.create", "Animal", animal.id, null, animal, tx);
         out.push(withVoucher(animal));
@@ -129,6 +183,7 @@ export default async function animalRoutes(app: FastifyInstance) {
         medicalNotes: clinic ? { orderBy: { createdAt: "asc" } } : false,
         controlledUses: clinic ? { include: { container: true }, orderBy: { administeredAt: "asc" } } : false,
         statusHistory: { orderBy: { createdAt: "asc" } },
+        surgicalReport: true,
       },
     });
     return { ...withVoucher(a), subtotalCents: a.charges.reduce((s, c) => s + c.amountCents, 0) };
@@ -141,20 +196,23 @@ export default async function animalRoutes(app: FastifyInstance) {
     const before = await scopedAnimal(u, id);
     if (before.voidedAt) throw conflict("Animal registration was voided");
     let data;
-    if (isClinic(u)) data = parse(clinicFields, req.body);
+    if (isClinic(u)) data = dedupe(parse(clinicFields, req.body));
     else {
       if (before.status !== "REGISTERED") throw forbidden("Animal is already checked in; ask the clinic to make changes");
-      data = parse(shelterFields.partial().strict(), req.body);
+      data = dedupe(parse(shelterFields.partial().strict(), req.body));
     }
+    const species = data.species ?? before.species;
+    if (species !== "CAT") data.feral = false;
+    checkChoices({
+      species,
+      requestedVaccines: data.requestedVaccines ?? before.requestedVaccines,
+      requestedServices: data.requestedServices ?? before.requestedServices,
+    });
 
     const animal = await prisma.$transaction(async (tx) => {
       const after = await tx.animal.update({ where: { id }, data });
-      // Species/sex change => swap the price-list procedure charge.
-      const oldCode = procedureCode(before);
-      if (oldCode !== procedureCode(after)) {
-        await tx.charge.deleteMany({ where: { animalId: id, kind: "PROCEDURE", priceRuleCode: oldCode ?? "__none__" } });
-        await addDefaultCharges(tx, after, u.id);
-      }
+      // Changed species/sex/vaccines/services => update the automatic price-list charges.
+      await syncAutoCharges(tx, before, after, u.id);
       await audit(u, "animal.update", "Animal", id, before, after, tx);
       return after;
     });
