@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snips</title>
+<!-- Placeholder UI: plain HTML wired to the real API. To be replaced. -->
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 1000px; padding: 12px; }
+  button { padding: 8px 12px; margin: 2px; font-size: 15px; }
+  input, select, textarea { padding: 6px; font-size: 15px; margin: 2px 0; }
+  table { border-collapse: collapse; width: 100%; } td, th { border-bottom: 1px solid #ddd; padding: 6px; text-align: left; }
+  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; }
+  .status { font-weight: bold; } .muted { color: #666; } .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  nav a { margin-right: 12px; } section { margin: 16px 0; } pre { white-space: pre-wrap; background: #f4f4f4; padding: 8px; }
+</style>
+</head>
+<body>
+<header class="row"><strong>Snips</strong> <nav id="nav"></nav> <span id="who" class="muted"></span></header>
+<main id="main">Loading…</main>
+<script src="/app.js"></script>
+</body>
+</html>

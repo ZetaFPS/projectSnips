@@ -1,0 +1,452 @@
+// Snips database schema (PostgreSQL — Neon/Supabase in production, embedded Postgres locally).
+//
+// Retention rule (FR-012, CT 7-year medical record retention): medical, vaccination,
+// controlled-substance, document and audit rows are never hard-deleted by the app.
+// Animals are "voided" (voidedAt) rather than deleted. Append-only tables are
+// additionally protected by database triggers (see the migration SQL).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Users & auth ────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN // Clinic administrator (billing, pricing, Cornerstone, everything)
+  STAFF // Clinic worker/tech: statuses, medical records, controlled substances, payments
+  ORG // Rescue / animal-control user: only their own organization's records
+}
+
+model User {
+  id             String        @id @default(cuid())
+  email          String?       @unique
+  phone          String?       @unique // E.164, e.g. +18605551234
+  name           String
+  passwordHash   String
+  role           Role
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+  active         Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  sessions Session[]
+
+  @@index([organizationId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique // sha256 of the opaque token; the raw token never touches the DB
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userAgent String?
+
+  @@index([userId])
+}
+
+// ─── Organizations & events ──────────────────────────────────────────────────
+
+enum OrgType {
+  RESCUE
+  ANIMAL_CONTROL
+  OTHER
+}
+
+model Organization {
+  id           String  @id @default(cuid())
+  name         String
+  type         OrgType @default(RESCUE)
+  color        String // hex color used for org identification across the UI
+  contactName  String
+  contactPhone String // primary contact, E.164 — receives "all done" SMS
+  contactEmail String?
+  pickupName   String? // designated pickup person, if different
+  pickupPhone  String?
+  address      String?
+  notes        String?
+  // When true, SMS goes out for each animal as it becomes ready; the
+  // "all animals ready" SMS (FR-004) is always sent regardless.
+  notifyEachAnimal Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  users         User[]
+  animals       Animal[]
+  charges       Charge[]
+  payments      Payment[]
+  notifications Notification[]
+}
+
+enum EventStatus {
+  UPCOMING
+  ACTIVE
+  CLOSED
+}
+
+model Event {
+  id        String      @id @default(cuid())
+  name      String
+  date      DateTime    @db.Date
+  location  String?
+  status    EventStatus @default(UPCOMING)
+  createdAt DateTime    @default(now())
+
+  animals  Animal[]
+  charges  Charge[]
+  payments Payment[]
+}
+
+// ─── Pricing ─────────────────────────────────────────────────────────────────
+
+enum Species {
+  CAT
+  DOG
+  OTHER
+}
+
+enum Sex {
+  MALE
+  FEMALE
+  UNKNOWN
+}
+
+// Default price list. When an animal is registered, the matching row seeds its
+// base charge; admins can then edit/adjust per animal or per group.
+model PriceRule {
+  id          String   @id @default(cuid())
+  code        String   @unique // e.g. CAT_SPAY, CAT_NEUTER, RABIES_VACCINE
+  description String
+  species     Species?
+  sex         Sex?
+  amountCents Int
+  active      Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+}
+
+enum ChargeKind {
+  PROCEDURE
+  VACCINE
+  MEDICATION
+  ADJUSTMENT // positive or negative manual adjustment
+  DISCOUNT // negative
+}
+
+// A line on an organization's bill. animalId null = group-level line.
+model Charge {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  eventId        String
+  event          Event        @relation(fields: [eventId], references: [id])
+  animalId       String?
+  animal         Animal?      @relation(fields: [animalId], references: [id])
+  kind           ChargeKind
+  description    String
+  amountCents    Int
+  priceRuleCode  String?
+  createdById    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId, eventId])
+  @@index([animalId])
+}
+
+// ─── Animals ─────────────────────────────────────────────────────────────────
+
+enum AnimalStatus {
+  REGISTERED
+  CHECKED_IN
+  IN_PROGRESS
+  COMPLETED
+  READY_FOR_PICKUP
+  PICKED_UP
+}
+
+enum AlterStatus {
+  INTACT // not yet altered
+  SPAYED
+  NEUTERED
+  ALREADY_ALTERED // arrived already altered
+  NOT_PERFORMED // e.g. found pregnant/cryptorchid/unsafe — see notes
+}
+
+model Animal {
+  id             String       @id @default(cuid())
+  voucherSeq     Int          @unique @default(autoincrement()) // shown as voucher "V00042"
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  eventId        String
+  event          Event        @relation(fields: [eventId], references: [id])
+
+  name         String // name or temporary identifier
+  species      Species  @default(CAT)
+  breed        String?
+  sex          Sex      @default(UNKNOWN)
+  ageText      String? // as entered, e.g. "~2 yrs", "8 weeks"
+  ageMonths    Int? // normalized estimate
+  ageEstimated Boolean  @default(true)
+  weightLbs    Decimal? @db.Decimal(6, 2)
+  color        String? // color / markings
+  microchip    String?
+  crate        String? // crate/kennel identifier at the event
+  location     String? // where in the clinic right now (holding, prep, OR, recovery…)
+  notes        String? // intake notes from the shelter
+
+  status      AnimalStatus @default(REGISTERED)
+  alterStatus AlterStatus  @default(INTACT)
+  earTipped   Boolean      @default(false)
+
+  checkedInAt   DateTime?
+  completedAt   DateTime?
+  readyAt       DateTime?
+  pickedUpAt    DateTime?
+  voidedAt      DateTime? // soft delete; record retained
+  voidedReason  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  charges        Charge[]
+  vaccinations   Vaccination[]
+  documents      Document[]
+  medicalNotes   MedicalNote[]
+  controlledUses ControlledSubstanceEntry[]
+  statusHistory  StatusChange[]
+
+  @@index([organizationId, eventId])
+  @@index([eventId, status])
+  @@index([name])
+}
+
+model StatusChange {
+  id          String        @id @default(cuid())
+  animalId    String
+  animal      Animal        @relation(fields: [animalId], references: [id])
+  fromStatus  AnimalStatus?
+  toStatus    AnimalStatus
+  changedById String
+  createdAt   DateTime      @default(now())
+
+  @@index([animalId])
+}
+
+// ─── Medical records ────────────────────────────────────────────────────────
+
+// Append-only clinical notes (corrections are new notes referencing the old one).
+model MedicalNote {
+  id          String   @id @default(cuid())
+  animalId    String
+  animal      Animal   @relation(fields: [animalId], references: [id])
+  authorId    String
+  kind        String   @default("NOTE") // NOTE, SURGERY, TREATMENT, CORRECTION
+  body        String
+  correctsId  String?
+  createdAt   DateTime @default(now())
+
+  @@index([animalId])
+}
+
+enum VaccineType {
+  RABIES
+  FVRCP
+  FELV
+  DHPP
+  BORDETELLA
+  OTHER
+}
+
+enum VaccineSource {
+  ADMINISTERED_HERE // given at this event; LVH generates the certificate
+  PRIOR_RECORD // shelter-provided proof of a previous vaccination
+}
+
+model Vaccination {
+  id               String        @id @default(cuid())
+  animalId         String
+  animal           Animal        @relation(fields: [animalId], references: [id])
+  type             VaccineType
+  source           VaccineSource
+  manufacturer     String?
+  productName      String?
+  lotNumber        String?
+  lotExpiration    DateTime?     @db.Date
+  serialNumber     String?
+  dateAdministered DateTime      @db.Date
+  durationYears    Int? // rabies: 1 or 3
+  nextDueDate      DateTime?     @db.Date
+  rabiesTagNumber  String?
+  route            String? // SQ, IM…
+  site             String? // e.g. "Right hind"
+  veterinarianName String?
+  vetLicenseNumber String?
+  administeredById String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  documents Document[]
+
+  @@index([animalId])
+}
+
+enum DocumentKind {
+  RABIES_CERT_UPLOAD
+  RABIES_CERT_GENERATED
+  VACCINE_RECORD
+  OTHER
+}
+
+model Document {
+  id            String       @id @default(cuid())
+  animalId      String
+  animal        Animal       @relation(fields: [animalId], references: [id])
+  vaccinationId String?
+  vaccination   Vaccination? @relation(fields: [vaccinationId], references: [id])
+  kind          DocumentKind
+  filename      String
+  mimeType      String
+  sizeBytes     Int
+  sha256        String
+  storageKey    String       @unique // key in the private document store (never a public URL)
+  uploadedById  String
+  createdAt     DateTime     @default(now())
+
+  @@index([animalId])
+}
+
+// ─── Controlled substances (FR-011) ──────────────────────────────────────────
+// Modeled on DEA dispensing-log requirements (21 CFR 1304.22): drug, strength,
+// container, quantity used, date, patient, administering person, waste + witness,
+// and a running balance per container. Exact fields need verification with LVH
+// and CT DCP before go-live.
+
+model DrugContainer {
+  id                  String    @id @default(cuid())
+  drugName            String // e.g. "Ketamine HCl"
+  schedule            String // "II", "III", "IV", "V"
+  concentrationMgPerMl Decimal  @db.Decimal(10, 3)
+  initialVolumeMl     Decimal   @db.Decimal(10, 3)
+  lotNumber           String
+  expirationDate      DateTime  @db.Date
+  bottleLabel         String? // internal bottle #
+  openedAt            DateTime  @default(now())
+  closedAt            DateTime?
+  createdById         String
+
+  entries ControlledSubstanceEntry[]
+}
+
+// Append-only. A mistake is fixed with a CORRECTION entry, never an edit.
+model ControlledSubstanceEntry {
+  id              String        @id @default(cuid())
+  containerId     String
+  container       DrugContainer @relation(fields: [containerId], references: [id])
+  animalId        String?
+  animal          Animal?       @relation(fields: [animalId], references: [id])
+  kind            String        @default("ADMINISTER") // ADMINISTER, WASTE, CORRECTION, ADJUSTMENT
+  doseMg          Decimal?      @db.Decimal(10, 3)
+  volumeMl        Decimal       @db.Decimal(10, 3) // volume removed from container (negative for corrections that add back)
+  route           String?
+  administeredAt  DateTime      @default(now())
+  administeredById String
+  witnessName     String?
+  notes           String?
+  correctsId      String?
+  createdAt       DateTime      @default(now())
+
+  @@index([containerId])
+  @@index([animalId])
+}
+
+// ─── Payments & notifications ────────────────────────────────────────────────
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  CANCELED
+}
+
+enum PaymentMethod {
+  STRIPE_CHECKOUT // online, sent to the shelter
+  CARD_PRESENT // in-clinic card (Stripe Terminal / Tap to Pay later)
+  CASH
+  CHECK
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  organizationId        String
+  organization          Organization  @relation(fields: [organizationId], references: [id])
+  eventId               String
+  event                 Event         @relation(fields: [eventId], references: [id])
+  amountCents           Int
+  status                PaymentStatus @default(PENDING)
+  method                PaymentMethod
+  reference             String? // check #, receipt #
+  stripeCheckoutId      String?       @unique
+  stripePaymentIntentId String?       @unique
+  failureReason         String?
+  recordedById          String?
+  createdAt             DateTime      @default(now())
+  paidAt                DateTime?
+  updatedAt             DateTime      @updatedAt
+
+  @@index([organizationId, eventId])
+}
+
+// Stripe webhook idempotency: each event id processed once.
+model StripeEvent {
+  id          String   @id // Stripe event id (evt_…)
+  type        String
+  processedAt DateTime @default(now())
+}
+
+enum NotificationStatus {
+  SENT
+  FAILED
+  SKIPPED // SMS provider not configured (dev) — body is still recorded
+}
+
+model Notification {
+  id             String             @id @default(cuid())
+  organizationId String
+  organization   Organization       @relation(fields: [organizationId], references: [id])
+  eventId        String?
+  animalId       String?
+  kind           String // ANIMAL_READY, ALL_READY
+  channel        String             @default("SMS")
+  to             String
+  body           String
+  status         NotificationStatus
+  providerId     String?
+  error          String?
+  createdAt      DateTime           @default(now())
+
+  @@index([organizationId])
+}
+
+// ─── Audit (NFR-007) ─────────────────────────────────────────────────────────
+// Append-only; UPDATE/DELETE blocked by trigger.
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorRole  Role?
+  action     String // e.g. animal.update, charge.create, payment.paid
+  entityType String
+  entityId   String
+  before     Json?
+  after      Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
