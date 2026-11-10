@@ -1,0 +1,128 @@
+// An organization's bill for the selected event (shelters see their own; clinic sees any).
+import { api, download, patch, post } from "../api.js";
+import { $, act, esc, field, fmtDateTime, modal, money, orgTag, payBadge, statusBadge, toast } from "../ui.js";
+import { currentEvent, isAdmin, isClinic } from "../state.js";
+import { noEventCard } from "./shelter.js";
+
+const METHODS = { CASH: "Cash", CHECK: "Check", CARD_PRESENT: "Card (in person)", STRIPE_CHECKOUT: "Online (card)" };
+
+export async function billView(main, { id: orgId }) {
+  const ev = currentEvent();
+  const clinic = isClinic();
+  const org = await api(`/api/organizations/${orgId}`);
+  if (!ev) { main.innerHTML = noEventCard(); return; }
+  const b = await api(`/api/billing/${orgId}/${ev.id}`);
+  const base = `/api/billing/${orgId}/${ev.id}`;
+
+  main.innerHTML = `
+    ${clinic ? `<p><a href="#/orgs">← Organizations</a></p>` : ""}
+    <div class="page-head">
+      <div><h1>${clinic ? orgTag(org) : "Bill & payment"}</h1><div class="muted">${esc(ev.name)}</div></div>
+      <div class="row">
+        <button class="btn" data-pdf="quote">Quote PDF</button>
+        <button class="btn" data-pdf="invoice">Invoice PDF</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="num">${b.animalCount}</div><div class="label">Animals</div></div>
+      <div class="stat"><div class="num">${money(b.totalCents)}</div><div class="label">Total</div></div>
+      <div class="stat"><div class="num">${money(b.paidCents)}</div><div class="label">Paid</div></div>
+      <div class="stat"><div class="num">${money(b.balanceCents)}</div><div class="label">Balance · ${payBadge(b.paymentStatus)}</div></div>
+    </div>
+
+    <div class="card">
+      ${b.paymentStatus === "PAID" ? `<div class="notice">✓ Paid in full. Thank you!</div>`
+        : b.readyToPay ? `<div class="spread"><div><strong>All animals are done.</strong> ${clinic ? "Ready to take payment." : "You can pay the balance now."}</div>
+            ${clinic ? `<button class="btn primary big" id="record">Record payment</button>` : `<button class="btn primary big" id="pay">Pay ${money(b.balanceCents)} online</button>`}</div>`
+        : b.animalCount === 0 ? `<p class="muted" style="margin:0">No animals registered for this event.</p>`
+        : `<div class="spread"><span class="muted">Payment opens once every animal has finished surgery (${b.animals.filter((a) => ["COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"].includes(a.status)).length} of ${b.animalCount} done).</span>
+            ${clinic && b.balanceCents > 0 ? `<button class="btn" id="record">Record payment anyway</button>` : ""}</div>`}
+    </div>
+
+    <div class="card">
+      <div class="spread"><h2>Price breakdown</h2>${isAdmin() ? `<button class="btn small" id="group-charge">+ Group discount or charge</button>` : ""}</div>
+      ${b.animals.length ? `<div class="table-wrap"><table>
+        <tr><th>Animal</th><th class="hide-sm">Status</th><th>Charges</th><th class="num">Subtotal</th></tr>
+        ${b.animals.map((a) => `<tr class="click" data-href="#/animal/${a.animalId}">
+          <td><span class="voucher">${esc(a.voucher)}</span><br><strong>${esc(a.name)}</strong></td>
+          <td class="hide-sm">${statusBadge(a.status)}</td>
+          <td class="small">${a.lines.map((l) => `${esc(l.description)} ${money(l.amountCents)}`).join("<br>") || '<span class="muted">Not priced yet</span>'}</td>
+          <td class="num"><strong>${money(a.subtotalCents)}</strong></td></tr>`).join("")}
+        ${b.groupLines.map((l) => `<tr><td colspan="2" class="hide-sm"></td><td>${esc(l.description)}</td><td class="num">${money(l.amountCents)}</td></tr>`).join("")}
+        <tr><td colspan="3"><strong>Total</strong></td><td class="num"><strong>${money(b.totalCents)}</strong></td></tr>
+      </table></div>` : `<p class="muted">Nothing yet.</p>`}
+      ${isAdmin() ? `<p class="muted small">To change one animal's price, open the animal.</p>` : ""}
+    </div>
+
+    <div class="card"><h2>Payments</h2>
+      ${b.payments.length ? `<div class="table-wrap"><table><tr><th>Date</th><th>Method</th><th class="num">Amount</th><th>Status</th></tr>
+        ${b.payments.map((p) => `<tr><td>${fmtDateTime(p.createdAt)}</td><td>${METHODS[p.method] ?? p.method}${p.reference ? ` <span class="muted small">#${esc(p.reference)}</span>` : ""}</td>
+          <td class="num">${money(p.amountCents)}</td><td>${payBadge(p.status === "CANCELED" || p.status === "REFUNDED" ? "UNPAID" : p.status)} ${p.status === "CANCELED" ? '<span class="muted small">canceled</span>' : p.status === "REFUNDED" ? '<span class="muted small">refunded</span>' : ""}</td></tr>`).join("")}
+      </table></div>` : `<p class="muted">No payments yet.</p>`}
+    </div>
+
+    ${clinic ? `<div class="card"><div class="spread"><h2>Contact</h2>${isAdmin() ? `<button class="btn small" id="edit-org">Edit</button>` : ""}</div>
+      <dl class="kv">
+        <dt>Main contact</dt><dd>${esc(org.contactName)} · <a href="tel:${esc(org.contactPhone)}">${esc(org.contactPhone)}</a></dd>
+        <dt>Pickup person</dt><dd>${org.pickupName || org.pickupPhone ? `${esc(org.pickupName ?? "")} ${org.pickupPhone ? `· <a href="tel:${esc(org.pickupPhone)}">${esc(org.pickupPhone)}</a>` : ""}` : "Same as main contact"}</dd>
+        <dt>Email</dt><dd>${esc(org.contactEmail ?? "—")}</dd>
+        <dt>Address</dt><dd>${esc(org.address ?? "—")}</dd>
+        <dt>Logins</dt><dd>${(org.users ?? []).map((u) => esc(u.email ?? u.phone)).join(", ") || "—"}</dd>
+      </dl></div>` : ""}`;
+
+  const reload = () => billView(main, { id: orgId });
+  main.querySelectorAll("tr[data-href]").forEach((tr) => (tr.onclick = () => (location.hash = tr.dataset.href)));
+  main.querySelectorAll("[data-pdf]").forEach((btn) => (btn.onclick = () => act(btn, () => download(`${base}/quote.pdf?kind=${btn.dataset.pdf}`))));
+
+  $("#pay", main)?.addEventListener("click", (e) => act(e.currentTarget, async () => {
+    try {
+      const r = await post(`${base}/checkout`);
+      location.href = r.url;
+    } catch (err) {
+      if (err.code === "STRIPE_DISABLED") toast("Online payment isn't set up yet. Please pay the clinic at pickup.", "error");
+      else throw err;
+    }
+  }));
+
+  $("#record", main)?.addEventListener("click", async () => {
+    const d = await modal({
+      title: "Record a payment",
+      body: `<div class="stack">${field("How did they pay?", `<select name="method"><option value="CASH">Cash</option><option value="CHECK">Check</option><option value="CARD_PRESENT">Card (in person)</option></select>`)}
+        ${field("Amount ($)", `<input name="amountCents" data-type="cents" required inputmode="decimal" value="${(Math.max(b.balanceCents, 0) / 100).toFixed(2)}">`)}
+        ${field("Check # or receipt # (optional)", `<input name="reference">`)}</div>`,
+      submit: "Record payment",
+    });
+    if (d) act(null, async () => { await post(`${base}/payments`, d); await reload(); }, "Payment recorded");
+  });
+
+  $("#group-charge", main)?.addEventListener("click", async () => {
+    const d = await modal({
+      title: "Group discount or charge",
+      body: `<div class="stack">${field("Type", `<select name="kind"><option value="DISCOUNT">Discount</option><option value="ADJUSTMENT">Adjustment (+/−)</option><option value="PROCEDURE">Extra charge</option></select>`)}
+        ${field("Description", `<input name="description" required placeholder="e.g. Partner discount">`)}
+        ${field("Amount ($)", `<input name="amountCents" data-type="cents" required inputmode="decimal">`, "Discounts are subtracted automatically.")}</div>`,
+      submit: "Add",
+    });
+    if (d) act(null, async () => { await post("/api/charges", { ...d, organizationId: orgId, eventId: ev.id }); await reload(); }, "Added");
+  });
+
+  $("#edit-org", main)?.addEventListener("click", async () => {
+    const d = await modal({
+      title: `Edit ${org.name}`,
+      body: `<div class="stack">
+        ${field("Name", `<input name="name" required value="${esc(org.name)}">`)}
+        ${field("Color on the dashboard", `<input name="color" type="color" value="${esc(org.color)}" style="height:44px;padding:4px">`)}
+        <div class="grid grid-2">
+          ${field("Main contact", `<input name="contactName" required value="${esc(org.contactName)}">`)}
+          ${field("Main contact phone", `<input name="contactPhone" required value="${esc(org.contactPhone)}">`)}
+          ${field("Pickup person", `<input name="pickupName" data-empty="null" value="${esc(org.pickupName ?? "")}">`)}
+          ${field("Pickup phone", `<input name="pickupPhone" data-empty="null" value="${esc(org.pickupPhone ?? "")}">`)}
+        </div>
+        ${field("Email", `<input name="contactEmail" type="email" data-empty="null" value="${esc(org.contactEmail ?? "")}">`)}
+        ${field("Address", `<input name="address" data-empty="null" value="${esc(org.address ?? "")}">`)}
+        <label class="check"><input type="checkbox" name="notifyEachAnimal" ${org.notifyEachAnimal ? "checked" : ""}> Text for each animal as it's ready</label></div>`,
+    });
+    if (d) act(null, async () => { await patch(`/api/organizations/${orgId}`, d); await reload(); }, "Saved");
+  });
+}

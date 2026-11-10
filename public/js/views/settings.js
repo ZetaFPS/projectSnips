@@ -1,0 +1,116 @@
+// Settings: events, price list, clinic staff accounts.
+import { api, patch, post, put } from "../api.js";
+import { $, $$, act, esc, field, fmtDate, isoDay, modal, money, SEX, SPECIES } from "../ui.js";
+import { isAdmin, loadEvents, setEvent, state } from "../state.js";
+import { render } from "../main.js";
+
+let tab = "events";
+
+export async function settingsView(main) {
+  const admin = isAdmin();
+  if (!admin) tab = "events";
+  main.innerHTML = `
+    <div class="page-head"><div><h1>${admin ? "Settings" : "Events"}</h1></div></div>
+    ${admin ? `<div class="tabs">
+      <a href="#" data-tab="events" class="${tab === "events" ? "active" : ""}">Events</a>
+      <a href="#" data-tab="prices" class="${tab === "prices" ? "active" : ""}">Prices</a>
+      <a href="#" data-tab="users" class="${tab === "users" ? "active" : ""}">Staff accounts</a></div>` : ""}
+    <div id="tab"></div>`;
+  $$("[data-tab]", main).forEach((a) => (a.onclick = (e) => { e.preventDefault(); tab = a.dataset.tab; settingsView(main); }));
+  const el = $("#tab", main);
+  if (tab === "events") await eventsTab(el, admin);
+  if (tab === "prices") await pricesTab(el);
+  if (tab === "users") await usersTab(el);
+}
+
+const eventForm = (e = {}) => `<div class="stack">
+  ${field("Name", `<input name="name" required value="${esc(e.name ?? "")}" placeholder="e.g. March Spay/Neuter Day">`)}
+  <div class="grid grid-2">
+    ${field("Date", `<input name="date" type="date" required value="${isoDay(e.date)}">`)}
+    ${field("Status", `<select name="status">${[["UPCOMING", "Upcoming: shelters can register"], ["ACTIVE", "Active: event day"], ["CLOSED", "Closed: no more registrations"]]
+      .map(([k, l]) => `<option value="${k}" ${k === (e.status ?? "UPCOMING") ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+  </div>
+  ${field("Location", `<input name="location" data-empty="null" value="${esc(e.location ?? "")}" placeholder="Lebanon Vet Hospital">`)}</div>`;
+
+async function eventsTab(el, admin) {
+  await loadEvents();
+  el.innerHTML = `<div class="card">
+    <div class="spread"><h2>Events</h2>${admin ? `<button class="btn primary" id="new-event">+ New event</button>` : ""}</div>
+    ${state.events.length ? `<div class="table-wrap"><table><tr><th>Event</th><th>Date</th><th>Status</th><th></th></tr>
+      ${state.events.map((e) => `<tr><td><strong>${esc(e.name)}</strong><div class="muted small">${esc(e.location ?? "")}</div></td><td>${fmtDate(e.date)}</td>
+        <td><span class="badge ${e.status === "ACTIVE" ? "st-READY_FOR_PICKUP" : e.status === "UPCOMING" ? "st-CHECKED_IN" : ""}">${e.status.toLowerCase()}</span></td>
+        <td class="num">${admin ? `<button class="btn small" data-edit="${e.id}">Edit</button>` : ""}</td></tr>`).join("")}</table></div>`
+      : `<p class="muted">No events yet.</p>`}
+    <p class="muted small">Shelters can register animals for upcoming and active events. Use the menu at the top of the page to switch between events.</p></div>`;
+
+  $("#new-event", el)?.addEventListener("click", async () => {
+    const d = await modal({ title: "New event", body: eventForm(), submit: "Create event" });
+    if (d) act(null, async () => {
+      const ev = await post("/api/events", d);
+      await loadEvents();
+      setEvent(ev.id);
+      await render();
+    }, "Event created");
+  });
+  $$("[data-edit]", el).forEach((b) => (b.onclick = async () => {
+    const e = state.events.find((x) => x.id === b.dataset.edit);
+    const d = await modal({ title: "Edit event", body: eventForm(e) });
+    if (d) act(null, async () => { await patch(`/api/events/${e.id}`, d); await render(); }, "Saved");
+  }));
+}
+
+async function pricesTab(el) {
+  const rules = await api("/api/price-rules");
+  el.innerHTML = `<div class="card">
+    <div class="spread"><h2>Price list</h2><button class="btn primary" id="new-rule">+ Add price</button></div>
+    <p class="muted small">Spay/neuter prices are added to each animal automatically when it's registered, based on species and sex
+      (codes like CAT_SPAY). Changes apply to animals registered afterward. To change an animal that's already registered, open it.</p>
+    <div class="table-wrap"><table><tr><th>Item</th><th class="hide-sm">Code</th><th class="num">Price</th><th></th></tr>
+      ${rules.map((r) => `<tr><td><strong>${esc(r.description)}</strong>${r.active ? "" : ' <span class="muted small">(off)</span>'}
+          <div class="muted small">${[r.species && SPECIES[r.species], r.sex && SEX[r.sex]].filter(Boolean).join(" · ")}</div></td>
+        <td class="hide-sm voucher">${esc(r.code)}</td><td class="num">${money(r.amountCents)}</td>
+        <td class="num"><button class="btn small" data-code="${esc(r.code)}">Edit</button></td></tr>`).join("")}
+    </table></div></div>`;
+
+  const ruleForm = (r = {}) => `<div class="stack">
+    ${r.code ? "" : field("Code", `<input name="code" required pattern="[A-Z0-9_]+" placeholder="e.g. DOG_SPAY_LARGE">`, "Capital letters, numbers and _ only. CAT_SPAY, CAT_NEUTER, DOG_SPAY, DOG_NEUTER are applied automatically.")}
+    ${field("Description", `<input name="description" required value="${esc(r.description ?? "")}">`)}
+    ${field("Price ($)", `<input name="amountCents" data-type="cents" required inputmode="decimal" value="${r.amountCents != null ? (r.amountCents / 100).toFixed(2) : ""}">`)}
+    <label class="check"><input type="checkbox" name="active" ${r.active === false ? "" : "checked"}> In use</label></div>`;
+  const save = async (code, d) => {
+    const existing = rules.find((r) => r.code === code);
+    await put(`/api/price-rules/${code}`, { description: d.description, amountCents: d.amountCents, active: d.active, species: existing?.species ?? null, sex: existing?.sex ?? null });
+    await pricesTab(el);
+  };
+  $("#new-rule", el).onclick = async () => {
+    const d = await modal({ title: "Add a price", body: ruleForm(), submit: "Add" });
+    if (d) act(null, () => save(d.code.toUpperCase(), d), "Added");
+  };
+  $$("[data-code]", el).forEach((b) => (b.onclick = async () => {
+    const r = rules.find((x) => x.code === b.dataset.code);
+    const d = await modal({ title: `Edit ${r.description}`, body: ruleForm(r) });
+    if (d) act(null, () => save(r.code, d), "Saved");
+  }));
+}
+
+async function usersTab(el) {
+  const users = (await api("/api/users")).filter((u) => u.role !== "ORG");
+  el.innerHTML = `<div class="card">
+    <div class="spread"><h2>Clinic staff accounts</h2><button class="btn primary" id="new-user">+ Add staff</button></div>
+    <p class="muted small"><strong>Admins</strong> can do everything, including prices and staff accounts. <strong>Staff</strong> handle event day:
+      statuses, medical records, controlled drugs and taking payments. Shelters create their own accounts.</p>
+    <div class="table-wrap"><table><tr><th>Name</th><th>Email</th><th>Role</th></tr>
+      ${users.map((u) => `<tr><td>${esc(u.name)}</td><td>${esc(u.email ?? u.phone ?? "")}</td><td>${u.role === "ADMIN" ? "Admin" : "Staff"}</td></tr>`).join("")}
+    </table></div></div>`;
+  $("#new-user", el).onclick = async () => {
+    const d = await modal({
+      title: "Add a clinic account",
+      body: `<div class="stack">${field("Name", `<input name="name" required>`)}
+        ${field("Email", `<input name="email" type="email" required>`)}
+        ${field("Role", `<select name="role"><option value="STAFF">Staff</option><option value="ADMIN">Admin</option></select>`)}
+        ${field("Temporary password", `<input name="password" minlength="10" required>`, "At least 10 characters. Share it with them privately.")}</div>`,
+      submit: "Create account",
+    });
+    if (d) act(null, async () => { await post("/api/users", d); await usersTab(el); }, "Account created");
+  };
+}

@@ -3,22 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0f766e">
 <title>Snips</title>
-<!-- Placeholder UI: plain HTML wired to the real API. To be replaced. -->
-<style>
-  body { font-family: system-ui, sans-serif; margin: 0 auto; max-width: 1000px; padding: 12px; }
-  button { padding: 8px 12px; margin: 2px; font-size: 15px; }
-  input, select, textarea { padding: 6px; font-size: 15px; margin: 2px 0; }
-  table { border-collapse: collapse; width: 100%; } td, th { border-bottom: 1px solid #ddd; padding: 6px; text-align: left; }
-  .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; }
-  .status { font-weight: bold; } .muted { color: #666; } .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  nav a { margin-right: 12px; } section { margin: 16px 0; } pre { white-space: pre-wrap; background: #f4f4f4; padding: 8px; }
-</style>
+<link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<header class="row"><strong>Snips</strong> <nav id="nav"></nav> <span id="who" class="muted"></span></header>
-<main id="main">Loading…</main>
+<header class="topbar hidden" id="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#/">Snips</a>
+    <nav class="nav" id="nav"></nav>
+    <div class="topbar-right">
+      <select class="event-select" id="event-select" aria-label="Event"></select>
+      <button class="btn small" id="logout">Log out</button>
+    </div>
+  </div>
+</header>
+<main id="main"><p class="muted">Loading…</p></main>
+<div id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
-<script src="app.js"></script>
+<script type="module" src="js/main.js"></script>
 </body>
 </html>

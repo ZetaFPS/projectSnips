@@ -20,9 +20,10 @@ const chargeChanged = (organizationId: string, eventId: string) =>
 
 export default async function billingRoutes(app: FastifyInstance) {
   // ─── Price list ──────────────────────────────────────────────────────────
+  // Readable by shelters too, so they can see estimated prices while registering.
   app.get("/api/price-rules", async (req) => {
-    requireClinic(req);
-    return prisma.priceRule.findMany({ orderBy: { code: "asc" } });
+    const u = requireUser(req);
+    return prisma.priceRule.findMany({ where: u.role === "ORG" ? { active: true } : {}, orderBy: { code: "asc" } });
   });
 
   app.put("/api/price-rules/:code", async (req) => {
