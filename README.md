@@ -93,47 +93,58 @@ Animals are *voided* instead.
 Browser requests that use the session cookie must send `X-Requested-With: snips` (CSRF guard).
 Bearer-token clients like the iOS app don't need it.
 
-## Deploying: pages on Weavoa, API on Render, data on Supabase
+## Deploying for free: Render + Supabase
 
-Weavoa only hosts static files and can't run the API or database. So the app is split:
+One Render web service runs the whole app: the API *and* the web pages, at one address.
+Supabase holds the database and the uploaded documents. Both free plans cost $0:
 
 ```
- Browser ──► yourname.weavoa.com        public/ (HTML/JS only)
-    │
-    └─────► snips-api.onrender.com      src/ (Node API)  ──►  Supabase: Postgres + private file bucket
-                                              ├──► Stripe (payments, webhooks)
-                                              └──► Twilio (SMS)
+ Browser ──► https://snips.onrender.com   (Render free: pages + API)
+                     ├──► Supabase free: Postgres (500 MB) + private file bucket (1 GB)
+                     ├──► Stripe (payments, optional)
+                     └──► Twilio (SMS, optional)
 ```
 
-The pages call the API cross-site with a Bearer token (no cookies, since browsers block those
-cross-site). The API only accepts browser calls from the origins in `ALLOWED_ORIGINS`.
+**Free-plan catches, and how they're handled**
+- **Render sleeps after 15 idle minutes**, and the next visit takes about a minute to wake it.
+  On event day, open the site a few minutes early. Once people are using it, it stays awake.
+  Switching to the paid Starter plan removes this.
+- **Supabase pauses a free project after a week with no activity.** The included GitHub Action
+  ([.github/workflows/keepalive.yml](.github/workflows/keepalive.yml)) pings the app every 3 days to prevent that.
+- **Render's free disk is wiped on restart**, so documents go to Supabase Storage (`STORAGE_DRIVER=s3`),
+  never to local disk. Render's own free database is deleted after 30 days, so it isn't used.
 
 **1. Supabase (database + document storage)**
-1. Create a project. Under **Connect**, copy the **Session pooler** connection string. That's `DATABASE_URL`.
-2. **Storage → New bucket** `snips-documents`, **private** (not public).
+1. Create a free project. Under **Connect**, copy the **Session pooler** connection string
+   (with your database password filled in). That's `DATABASE_URL`.
+2. **Storage → New bucket** named `snips-documents`. Leave it **private** (not public).
 3. **Storage → S3 Connection**: note the Endpoint and Region, and create an access key pair.
 
-**2. Render (API server)**
-1. **New → Blueprint**, pick this GitHub repo. It reads [render.yaml](render.yaml).
-2. Fill in the prompted values: the Supabase values above, `APP_URL` (the Render URL),
-   `FRONTEND_URL` and `ALLOWED_ORIGINS` (your `https://yourname.weavoa.com`), and Stripe/Twilio keys.
-   The build runs database migrations automatically.
-3. Create the first admin account once. In the Render **Shell**:
-   `npx tsx scripts/create-admin.ts admin@clinic.com "Susan Smith"` (it prompts for a password).
-   Don't run the dev seed in production.
+**2. Render (the app)**
+1. Sign up with GitHub, then **New → Blueprint** and pick this repo. It reads [render.yaml](render.yaml).
+2. Fill in the values it asks for: the Supabase values above, and `APP_URL` (the address Render
+   gives the service, e.g. `https://snips.onrender.com`. You can set it after the first deploy).
+   Leave Stripe and Twilio blank until you want them. Database migrations run automatically on every deploy.
+3. Create the first admin account once. In the service's **Shell** tab:
+   `npx tsx scripts/create-admin.ts admin@clinic.com "Susan Smith"` (it asks for a password).
+   This also adds a starting price list with placeholder amounts. Don't run the dev seed in production.
+4. Open the address, log in as that admin, and create the first event.
 
-**3. Weavoa (web pages)**
-1. In [public/config.js](public/config.js), set `window.SNIPS_API_URL` to the Render URL. Commit and push.
-2. In Weavoa: import the GitHub repo, branch `main`, folder **`public`**.
-3. After each push, use Weavoa's "pull latest commit".
+Every push to `main` redeploys automatically.
 
-**4. Stripe:** add a webhook endpoint `https://<render-url>/api/webhooks/stripe` for `checkout.session.*`,
+**3. Keep-alive:** GitHub repo → **Settings → Secrets and variables → Actions → Variables** →
+new variable `SNIPS_URL` = your Render address.
+
+**4. Stripe (when ready):** add a webhook endpoint `https://<your-app>/api/webhooks/stripe` for `checkout.session.*`,
 `payment_intent.payment_failed` and `charge.refunded`, and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
-Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`.
+Stripe has no monthly fee and charges per transaction. Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`.
 
-**5. Twilio:** set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`. US texting needs A2P 10DLC registration.
+**5. Twilio (when ready):** set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`.
+This is the one piece that isn't free: a phone number plus a small charge per text, and US texting needs
+A2P 10DLC registration. Until it's set, texts are logged instead of sent.
 
-Local dev is unchanged: with `SNIPS_API_URL = ""` the API server also serves the pages at http://localhost:3000.
+*Hosting the pages elsewhere:* the API also supports pages on a different site (set `SNIPS_API_URL` in
+[public/config.js](public/config.js) and `ALLOWED_ORIGINS` on the server). That isn't needed for the setup above.
 
 ## Open items / needs verification
 

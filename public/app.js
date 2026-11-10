@@ -42,7 +42,7 @@ async function send(path, opts = {}) {
     const data = res.headers.get("content-type")?.includes("json") ? await res.json().catch(() => null) : null;
     if (res.status === 401 && token && path !== "/api/auth/login") tokenStore.set(null); // expired session
     // Always produce a readable message, even if the response isn't our JSON error shape.
-    const hint = API ? "" : " If these pages are on a static host (e.g. Weavoa), set SNIPS_API_URL in config.js.";
+    const hint = API ? "" : " Is this page being served by the Snips server?";
     const msg = data?.error ?? data?.message ?? `Request failed (${res.status} ${res.statusText || ""}) for ${path}.${hint}`;
     const issues = data?.issues?.map((i) => `${i.path.replace(/^(organization|user)\./, "")}: ${i.message}`).join("\n");
     throw new Error(issues ? `${msg}\n${issues}` : msg);

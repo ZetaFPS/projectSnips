@@ -6,10 +6,10 @@ const schema = z.object({
   PORT: z.coerce.number().default(3000),
   APP_URL: z.string().default("http://localhost:3000"),
   NODE_ENV: z.string().default("development"),
-  // Where the web pages live, e.g. https://snips.weavoa.com (Stripe returns shoppers here).
+  // Where the web pages live, only if hosted apart from this server (Stripe returns payers here).
   // Defaults to APP_URL when pages are served by this server.
   FRONTEND_URL: z.string().optional(),
-  // Comma-separated origins allowed to call the API from a browser, e.g. https://snips.weavoa.com
+  // Comma-separated origins allowed to call the API from a different site (not needed when this server serves the pages)
   ALLOWED_ORIGINS: z
     .string()
     .default("")

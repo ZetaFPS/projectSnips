@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { config } from "./config.js";
+import { prisma } from "./db.js";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -26,7 +27,7 @@ export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } =
   const app = Fastify({ logger: opts.logger ?? true, trustProxy: true });
 
   await app.register(cookie);
-  // Pages hosted elsewhere (e.g. *.weavoa.com) call this API cross-origin with a
+  // Pages hosted on another site (or the iOS app) call this API cross-origin with a
   // Bearer token. Only explicitly listed origins are allowed; no cookies cross-site.
   await app.register(cors, {
     origin: (origin, cb) => cb(null, !origin || config.ALLOWED_ORIGINS.includes(origin.replace(/\/$/, ""))),
@@ -78,7 +79,16 @@ export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } =
   await app.register(controlledRoutes);
   await app.register(dashboardRoutes);
 
-  app.get("/api/health", async () => ({ ok: true }));
+  // Also touches the database, so the keep-alive ping keeps Supabase's free
+  // project from pausing between events.
+  app.get("/api/health", async (_req, reply) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      return { ok: true };
+    } catch {
+      return reply.code(503).send({ ok: false, error: "database unavailable" });
+    }
+  });
 
   await app.register(fastifyStatic, { root: publicDir });
 

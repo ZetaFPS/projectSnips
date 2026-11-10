@@ -1,6 +1,6 @@
-// Where the Snips API server lives.
-//  - Leave "" when these pages are served by the API server itself (local dev: npm run dev).
-//  - When the pages are hosted on Weavoa, set it to the API's address, e.g.
-//    "https://snips-api.onrender.com". That server's ALLOWED_ORIGINS must include
-//    this site's address (e.g. https://yourname.weavoa.com).
+// Where the Snips API lives. Leave "" (the normal setup): these pages are served
+// by the API server itself, locally and on Render.
+// Only set this if the pages are ever hosted on a different site from the API,
+// e.g. "https://snips.onrender.com" (that server's ALLOWED_ORIGINS must then
+// include this site's address).
 window.SNIPS_API_URL = "";

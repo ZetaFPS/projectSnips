@@ -1,12 +1,15 @@
-# Render blueprint for the Snips API (https://render.com/docs/blueprint-spec).
+# Render blueprint for Snips (https://render.com/docs/blueprint-spec).
+# One free web service runs both the API and the web pages (public/).
+# Database + document files live on Supabase's free plan (Render's free Postgres
+# is deleted after 30 days, and its free disk is wiped on every restart).
 # In Render: New > Blueprint > pick this repo. Fill in the "sync: false" values when prompted.
-# The web pages (public/) are hosted separately on Weavoa.
 services:
   - type: web
-    name: snips-api
+    name: snips
     runtime: node
-    # The free plan sleeps after 15 idle minutes (≈50s wake-up). Use starter or above for event days.
-    plan: starter
+    # Free: sleeps after 15 idle minutes; the next visit takes about a minute to wake it.
+    # Open the site a few minutes before an event (or switch to "starter" for event days).
+    plan: free
     branch: main
     buildCommand: npm ci && npx prisma generate && npx prisma migrate deploy
     startCommand: npm start
@@ -16,11 +19,7 @@ services:
         value: production
       - key: DATABASE_URL # Supabase > Connect > "Session pooler" connection string
         sync: false
-      - key: APP_URL # this service's URL, e.g. https://snips-api.onrender.com
-        sync: false
-      - key: FRONTEND_URL # the Weavoa site, e.g. https://yourname.weavoa.com
-        sync: false
-      - key: ALLOWED_ORIGINS # same as FRONTEND_URL (comma-separate several)
+      - key: APP_URL # this service's address, e.g. https://snips.onrender.com
         sync: false
       - key: STORAGE_DRIVER
         value: s3
@@ -34,11 +33,11 @@ services:
         sync: false
       - key: S3_SECRET_ACCESS_KEY
         sync: false
-      - key: STRIPE_SECRET_KEY
+      - key: STRIPE_SECRET_KEY # optional until online payments are wanted
         sync: false
       - key: STRIPE_WEBHOOK_SECRET
         sync: false
-      - key: TWILIO_ACCOUNT_SID
+      - key: TWILIO_ACCOUNT_SID # optional until SMS is wanted
         sync: false
       - key: TWILIO_AUTH_TOKEN
         sync: false

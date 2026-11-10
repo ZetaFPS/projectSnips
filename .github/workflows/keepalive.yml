@@ -1,0 +1,24 @@
+# Free-tier keep-alive. Supabase pauses free projects after a week with no
+# activity; this pings the app (which queries the database) every 3 days.
+# Setup: GitHub repo > Settings > Secrets and variables > Actions > Variables >
+#        New variable SNIPS_URL = https://<your-app>.onrender.com
+# You can also run it by hand (Actions > Keep alive > Run workflow) to wake the
+# app before an event.
+name: Keep alive
+on:
+  schedule:
+    - cron: "17 12 */3 * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    if: vars.SNIPS_URL != ''
+    steps:
+      - name: Ping /api/health (waits up to ~2 min for the app to wake)
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 30 "${{ vars.SNIPS_URL }}/api/health"; then exit 0; fi
+            sleep 15
+          done
+          echo "Snips did not respond" && exit 1
