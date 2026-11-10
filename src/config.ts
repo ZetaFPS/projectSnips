@@ -6,7 +6,22 @@ const schema = z.object({
   PORT: z.coerce.number().default(3000),
   APP_URL: z.string().default("http://localhost:3000"),
   NODE_ENV: z.string().default("development"),
+  // Where the web pages live, e.g. https://snips.weavoa.com (Stripe returns shoppers here).
+  // Defaults to APP_URL when pages are served by this server.
+  FRONTEND_URL: z.string().optional(),
+  // Comma-separated origins allowed to call the API from a browser, e.g. https://snips.weavoa.com
+  ALLOWED_ORIGINS: z
+    .string()
+    .default("")
+    .transform((s) => s.split(",").map((o) => o.trim().replace(/\/$/, "")).filter(Boolean)),
+  STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
   STORAGE_DIR: z.string().default("./storage"),
+  // S3-compatible bucket (Supabase Storage, Cloudflare R2, AWS S3) when STORAGE_DRIVER=s3
+  S3_ENDPOINT: z.string().optional(),
+  S3_REGION: z.string().default("auto"),
+  S3_BUCKET: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
   STRIPE_SECRET_KEY: z.string().optional().default(""),
   STRIPE_WEBHOOK_SECRET: z.string().optional().default(""),
   TWILIO_ACCOUNT_SID: z.string().optional().default(""),
@@ -17,5 +32,10 @@ const schema = z.object({
   CLINIC_PHONE: z.string().default(""),
 });
 
-export const config = schema.parse(process.env);
+const parsed = schema.parse(process.env);
+export const config = { ...parsed, FRONTEND_URL: (parsed.FRONTEND_URL || parsed.APP_URL).replace(/\/$/, "") };
 export const isProd = config.NODE_ENV === "production";
+
+if (config.STORAGE_DRIVER === "s3" && !(config.S3_BUCKET && config.S3_ACCESS_KEY_ID && config.S3_SECRET_ACCESS_KEY)) {
+  throw new Error("STORAGE_DRIVER=s3 requires S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY");
+}

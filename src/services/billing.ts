@@ -4,6 +4,18 @@ import { voucher } from "../lib/format.js";
 
 export const DONE_STATUSES: AnimalStatus[] = ["COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"];
 
+/** Starting price list. Placeholder amounts: the admin edits these via PUT /api/price-rules/:code. */
+export const DEFAULT_PRICE_RULES = [
+  { code: "CAT_SPAY", description: "Feline spay", species: "CAT", sex: "FEMALE", amountCents: 7500 },
+  { code: "CAT_NEUTER", description: "Feline neuter", species: "CAT", sex: "MALE", amountCents: 5500 },
+  { code: "DOG_SPAY", description: "Canine spay", species: "DOG", sex: "FEMALE", amountCents: 15000 },
+  { code: "DOG_NEUTER", description: "Canine neuter", species: "DOG", sex: "MALE", amountCents: 12000 },
+  { code: "RABIES_VACCINE", description: "Rabies vaccine", amountCents: 1500 },
+  { code: "FVRCP_VACCINE", description: "FVRCP vaccine", amountCents: 1500 },
+  { code: "MICROCHIP", description: "Microchip", amountCents: 2500 },
+  { code: "PREGNANT_SPAY", description: "Pregnant/in-heat spay surcharge", species: "CAT", sex: "FEMALE", amountCents: 2500 },
+] as const;
+
 /** Default procedure code for an animal, e.g. CAT_SPAY / DOG_NEUTER. */
 export function procedureCode(a: Pick<Animal, "species" | "sex">): string | null {
   if (a.sex === "UNKNOWN") return null;

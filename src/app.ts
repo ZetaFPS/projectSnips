@@ -1,5 +1,7 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import { config } from "./config.js";
 import multipart from "@fastify/multipart";
 import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
@@ -24,6 +26,16 @@ export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } =
   const app = Fastify({ logger: opts.logger ?? true, trustProxy: true });
 
   await app.register(cookie);
+  // Pages hosted elsewhere (e.g. *.weavoa.com) call this API cross-origin with a
+  // Bearer token. Only explicitly listed origins are allowed; no cookies cross-site.
+  await app.register(cors, {
+    origin: (origin, cb) => cb(null, !origin || config.ALLOWED_ORIGINS.includes(origin.replace(/\/$/, ""))),
+    credentials: false,
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+    allowedHeaders: ["authorization", "content-type", "x-requested-with"],
+    exposedHeaders: ["content-disposition"],
+    maxAge: 86400,
+  });
   await app.register(multipart, { limits: { fileSize: 15 * 1024 * 1024, files: 1 } });
   await app.register(rateLimit, { global: false, ...(opts.rateLimit === false ? { max: 1_000_000 } : {}) });
 

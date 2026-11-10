@@ -5,22 +5,95 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const money = (c) => (c < 0 ? "-" : "") + "$" + (Math.abs(c) / 100).toFixed(2);
 const STATUSES = ["REGISTERED", "CHECKED_IN", "IN_PROGRESS", "COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"];
 
-async function api(path, opts = {}) {
-  const res = await fetch(path, {
-    ...opts,
-    headers: { "x-requested-with": "snips", ...(opts.body && !(opts.body instanceof FormData) ? { "content-type": "application/json" } : {}) },
-    body: opts.body && !(opts.body instanceof FormData) ? JSON.stringify(opts.body) : opts.body,
-  });
-  const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
-  if (!res.ok) throw new Error(data?.error + (data?.issues ? ": " + data.issues.map((i) => `${i.path} ${i.message}`).join("; ") : ""));
-  return data;
+// API address comes from config.js ("" = same server as these pages).
+const API = String(window.SNIPS_API_URL || "").replace(/\/$/, "");
+
+// Session token, sent as a Bearer header so it works when pages and API are on
+// different sites. Falls back to memory if browser storage is blocked.
+const tokenStore = (() => {
+  let mem = null;
+  return {
+    get: () => { try { return localStorage.getItem("snips_token") ?? mem; } catch { return mem; } },
+    set: (t) => { mem = t; try { t ? localStorage.setItem("snips_token", t) : localStorage.removeItem("snips_token"); } catch {} },
+  };
+})();
+
+async function send(path, opts = {}) {
+  if (location.protocol === "file:") throw new Error("Open the app from a web address, not as a file.");
+  const token = tokenStore.get();
+  const isForm = opts.body instanceof FormData;
+  let res;
+  try {
+    res = await fetch(API + path, {
+      ...opts,
+      headers: {
+        "x-requested-with": "snips",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(opts.body && !isForm ? { "content-type": "application/json" } : {}),
+      },
+      body: opts.body && !isForm ? JSON.stringify(opts.body) : opts.body,
+    });
+  } catch {
+    throw new Error(API
+      ? `Can't reach the Snips server at ${API}. Check that it's running and that its ALLOWED_ORIGINS includes ${location.origin}.`
+      : "Can't reach the Snips server. Is it running?");
+  }
+  if (!res.ok) {
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json().catch(() => null) : null;
+    if (res.status === 401 && token && path !== "/api/auth/login") tokenStore.set(null); // expired session
+    // Always produce a readable message, even if the response isn't our JSON error shape.
+    const hint = API ? "" : " If these pages are on a static host (e.g. Weavoa), set SNIPS_API_URL in config.js.";
+    const msg = data?.error ?? data?.message ?? `Request failed (${res.status} ${res.statusText || ""}) for ${path}.${hint}`;
+    const issues = data?.issues?.map((i) => `${i.path.replace(/^(organization|user)\./, "")}: ${i.message}`).join("\n");
+    throw new Error(issues ? `${msg}\n${issues}` : msg);
+  }
+  return res;
 }
+
+async function api(path, opts) {
+  const res = await send(path, opts);
+  return res.headers.get("content-type")?.includes("json") ? res.json() : null;
+}
+
+// Files (PDFs, exports, uploads) need the auth header too, so plain links won't
+// work: fetch the file, then hand it to the browser as a download.
+async function download(path) {
+  const res = await send(path);
+  const name = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? path.split("/").pop();
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+const dl = (path, label) => `<a href="#" data-dl="${esc(path)}">${label}</a>`;
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("[data-dl]");
+  if (!a) return;
+  e.preventDefault();
+  download(a.dataset.dl).catch((err) => alert(err.message));
+});
+
 const run = (fn) => (...a) => fn(...a).catch((e) => alert(e.message));
 
 let me = null, events = [], eventId = null, view = () => {};
 const clinic = () => me && me.role !== "ORG";
 
+// Live updates over Server-Sent Events, authorized with a single-use ticket.
+async function connectLive() {
+  try {
+    const { ticket } = await api("/api/stream/ticket", { method: "POST" });
+    const es = new EventSource(`${API}/api/stream?ticket=${encodeURIComponent(ticket)}`);
+    let t;
+    es.onmessage = () => { clearTimeout(t); t = setTimeout(() => view(), 300); };
+    es.onerror = () => { es.close(); setTimeout(connectLive, 3000); }; // tickets are single-use: get a fresh one
+  } catch {
+    if (tokenStore.get()) setTimeout(connectLive, 10_000);
+  }
+}
+
 async function boot() {
+  if (new URLSearchParams(location.search).get("paid") === "1") alert("Payment received, thank you! It may take a moment to show as Paid.");
+  if (!tokenStore.get()) return loginView();
   try { me = (await api("/api/auth/me")).user; } catch { me = null; }
   if (!me) return loginView();
   events = await api("/api/events");
@@ -31,12 +104,13 @@ async function boot() {
     : `<a href="#" data-v="org">My animals</a><a href="#" data-v="logout">Log out</a>`;
   $("#nav").onclick = run(async (e) => {
     const v = e.target.dataset.v; if (!v) return; e.preventDefault();
-    if (v === "logout") { await api("/api/auth/logout", { method: "POST" }); location.reload(); }
+    if (v === "logout") {
+      await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+      tokenStore.set(null); location.reload(); return;
+    }
     ({ dash: dashView, animals: () => animalsView(""), org: orgHome })[v]();
   });
-  // Live updates: re-render the current view when anything relevant changes.
-  const es = new EventSource("/api/stream");
-  let t; es.onmessage = () => { clearTimeout(t); t = setTimeout(() => view(), 300); };
+  connectLive();
   clinic() ? dashView() : orgHome();
 }
 
@@ -49,12 +123,15 @@ function loginView() {
       <div class="row"><input id="cn" placeholder="Contact name"><input id="cp" placeholder="Contact phone (gets SMS)"></div>
       <div class="row"><input id="ue" placeholder="Your email"><input id="up" type="password" placeholder="Password (10+ chars)"></div>
       <button id="reg">Create account</button></section>`;
-  $("#go").onclick = run(async () => { await api("/api/auth/login", { method: "POST", body: { identifier: $("#id").value, password: $("#pw").value } }); location.reload(); });
+  $("#go").onclick = run(async () => {
+    const r = await api("/api/auth/login", { method: "POST", body: { identifier: $("#id").value, password: $("#pw").value } });
+    tokenStore.set(r.token); location.reload();
+  });
   $("#reg").onclick = run(async () => {
-    await api("/api/auth/register-org", { method: "POST", body: {
+    const r = await api("/api/auth/register-org", { method: "POST", body: {
       organization: { name: $("#on").value, type: $("#ot").value, contactName: $("#cn").value, contactPhone: $("#cp").value },
-      user: { name: $("#cn").value, email: $("#ue").value, password: $("#up").value } } });
-    location.reload();
+      user: { name: $("#cn").value, email: $("#ue").value.trim() || undefined, password: $("#up").value } } });
+    tokenStore.set(r.token); location.reload();
   });
 }
 
@@ -64,10 +141,15 @@ const bindEventPicker = (rerender) => { $("#ev").onchange = (e) => { eventId = e
 // ─── Admin / staff ──────────────────────────────────────────────────────────
 async function dashView() {
   view = dashView;
+  if (!eventId) {
+    main.innerHTML = "<p>No events yet.</p>";
+    if (me.role === "ADMIN") newEventForm();
+    return;
+  }
   const d = await api(`/api/dashboard?eventId=${eventId}`);
   const t = d.totals;
   main.innerHTML = `<div class="row">${eventPicker()}
-      <a href="/api/exports/animals.csv?eventId=${eventId}">Export CSV</a> <a href="/api/exports/animals.xlsx?eventId=${eventId}">Export Excel</a></div>
+      ${dl(`/api/exports/animals.csv?eventId=${eventId}`, "Export CSV")} ${dl(`/api/exports/animals.xlsx?eventId=${eventId}`, "Export Excel")}</div>
     <p>Orgs: <b>${t.organizations}</b> · Animals: <b>${t.animals}</b> · Registered ${t.registered} · Checked in ${t.checkedIn} · In progress <b>${t.inProgress}</b> ·
        Completed ${t.completed} · Ready for pickup <b>${t.readyForPickup}</b> · Picked up ${t.pickedUp}</p>
     <p>Billed ${money(t.billedCents)} · Revenue ${money(t.revenueCents)} · Outstanding <b>${money(t.outstandingCents)}</b></p>
@@ -76,6 +158,19 @@ async function dashView() {
       <td>${o.animalCount}</td><td>${o.done}</td><td>${o.readyForPickup}</td><td>${money(o.totalCents)}</td><td>${money(o.balanceCents)}</td><td>${o.paymentStatus}</td></tr>`).join("")}</table>`;
   bindEventPicker(dashView);
   main.querySelectorAll("[data-org]").forEach((a) => (a.onclick = run(async (e) => { e.preventDefault(); await orgView(a.dataset.org); })));
+  if (me.role === "ADMIN") newEventForm();
+}
+
+function newEventForm() {
+  main.insertAdjacentHTML("beforeend", `<section><h3>New event</h3>
+    <input id="nen" placeholder="Event name"> <input id="ned" type="date"> <input id="nel" placeholder="Location">
+    <select id="nes"><option>UPCOMING</option><option>ACTIVE</option></select> <button id="neb">Create event</button></section>`);
+  $("#neb").onclick = run(async () => {
+    const ev = await api("/api/events", { method: "POST", body: { name: $("#nen").value, date: $("#ned").value, location: $("#nel").value || undefined, status: $("#nes").value } });
+    events = await api("/api/events");
+    eventId = ev.id;
+    dashView();
+  });
 }
 
 async function animalsView(q) {
@@ -100,8 +195,8 @@ async function animalView(id) {
     ${clinic() ? `<div class="row">${STATUSES.map((s) => `<button data-st="${s}" ${s === a.status ? "disabled" : ""}>${s.replace(/_/g, " ")}</button>`).join("")}</div>` : ""}
     <section><h3>Charges (${money(a.subtotalCents)})</h3>${a.charges.map((c) => `<div>${esc(c.description)} — ${money(c.amountCents)}</div>`).join("") || "None"}</section>
     <section><h3>Vaccinations</h3>${a.vaccinations.map((v) => `<div>${v.type} ${v.dateAdministered.slice(0, 10)} lot ${esc(v.lotNumber ?? "")}
-       ${v.type === "RABIES" ? `<a target="_blank" href="/api/vaccinations/${v.id}/certificate.pdf">Certificate PDF</a>` : ""}</div>`).join("") || "None"}</section>
-    <section><h3>Documents</h3>${a.documents.map((d) => `<div><a href="/api/documents/${d.id}/download">${esc(d.filename)}</a> <span class="muted">${d.kind}</span></div>`).join("") || "None"}
+       ${v.type === "RABIES" ? `${dl(`/api/vaccinations/${v.id}/certificate.pdf`, "Certificate PDF")}` : ""}</div>`).join("") || "None"}</section>
+    <section><h3>Documents</h3>${a.documents.map((d) => `<div>${dl(`/api/documents/${d.id}/download`, esc(d.filename))} <span class="muted">${d.kind}</span></div>`).join("") || "None"}
       <div><input type="file" id="file" accept="application/pdf,image/*"> <button id="up">Upload rabies certificate</button></div></section>
     ${cs ? `<section><h3>Cornerstone fields</h3><button id="copyall">Copy whole record</button>
       <table>${cs.fields.map((f, i) => `<tr><td class="muted">${esc(f.label)}</td><td>${esc(f.value)}</td><td><button data-copy="${i}">Copy</button></td></tr>`).join("")}</table></section>` : ""}`;
@@ -121,7 +216,7 @@ async function orgView(orgId) {
   main.innerHTML = `<h2><span class="dot" style="background:${b.organization.color}"></span> ${esc(b.organization.name)}</h2>
     <p>Total <b>${money(b.totalCents)}</b> · Paid ${money(b.paidCents)} · Balance <b>${money(b.balanceCents)}</b> · ${b.paymentStatus}
       ${b.allAnimalsDone ? "" : '<span class="muted">(animals still processing)</span>'}</p>
-    <div class="row"><a href="/api/billing/${orgId}/${eventId}/quote.pdf">Quote PDF</a> <a href="/api/billing/${orgId}/${eventId}/quote.pdf?kind=invoice">Invoice PDF</a>
+    <div class="row">${dl(`/api/billing/${orgId}/${eventId}/quote.pdf`, "Quote PDF")} ${dl(`/api/billing/${orgId}/${eventId}/quote.pdf?kind=invoice`, "Invoice PDF")}
       ${clinic() ? `<button id="cash">Record cash payment of balance</button>` : `<button id="pay" ${b.readyToPay ? "" : "disabled"}>Pay online</button>`}</div>
     <table><tr><th>Voucher</th><th>Name</th><th>Status</th><th>Charges</th><th>Subtotal</th></tr>
     ${b.animals.map((a) => `<tr><td>${a.voucher}</td><td><a href="#" data-a="${a.animalId}">${esc(a.name)}</a></td><td class="status">${a.status}</td>

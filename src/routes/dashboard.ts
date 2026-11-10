@@ -1,12 +1,19 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { prisma } from "../db.js";
-import { isClinic, orgScope, requireAdmin, requireClinic, requireUser } from "../lib/auth.js";
+import { randomBytes } from "node:crypto";
+import { isClinic, orgScope, requireAdmin, requireClinic, requireUser, type AuthUser } from "../lib/auth.js";
 import { subscribe } from "../lib/realtime.js";
 import { orgBill } from "../services/billing.js";
 import { toCsv, toXlsx } from "../services/export.js";
 import { cornerstoneFields } from "../services/records.js";
 import { parse } from "./_util.js";
+
+const streamTickets = new Map<string, { user: AuthUser; expires: number }>();
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of streamTickets) if (v.expires < now) streamTickets.delete(k);
+}, 60_000).unref();
 
 export default async function dashboardRoutes(app: FastifyInstance) {
   // Event dashboard: counts by status, money, per-organization totals.
@@ -52,12 +59,33 @@ export default async function dashboardRoutes(app: FastifyInstance) {
     };
   });
 
+  // EventSource can't send an Authorization header, so token-based clients first
+  // trade their token for a single-use ticket (valid 60s) to put in the stream URL.
+  // The real session token never appears in a URL or server log.
+  app.post("/api/stream/ticket", async (req) => {
+    const u = requireUser(req);
+    const ticket = randomBytes(24).toString("base64url");
+    streamTickets.set(ticket, { user: u, expires: Date.now() + 60_000 });
+    return { ticket };
+  });
+
   // Live updates over Server-Sent Events. Clients refetch what changed.
   app.get("/api/stream", async (req, reply) => {
+    const { ticket } = parse(z.object({ ticket: z.string().optional() }), req.query);
+    if (!req.user && ticket) {
+      const t = streamTickets.get(ticket);
+      streamTickets.delete(ticket);
+      if (t && t.expires > Date.now()) req.user = t.user;
+    }
     const u = requireUser(req);
     const scope = orgScope(u);
+    // Set by @fastify/cors; hijack bypasses them otherwise.
+    const corsHeaders = Object.fromEntries(
+      Object.entries(reply.getHeaders()).filter((e): e is [string, string] => typeof e[1] === "string"),
+    );
     reply.hijack();
     reply.raw.writeHead(200, {
+      ...corsHeaders,
       "content-type": "text/event-stream",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",

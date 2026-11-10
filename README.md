@@ -93,14 +93,47 @@ Animals are *voided* instead.
 Browser requests that use the session cookie must send `X-Requested-With: snips` (CSRF guard).
 Bearer-token clients like the iOS app don't need it.
 
-## Going live: configuration
+## Deploying: pages on Weavoa, API on Render, data on Supabase
 
-- **Database:** set `DATABASE_URL` to Neon or Supabase, then `npm run db:deploy`.
-- **Stripe:** set `STRIPE_SECRET_KEY`, add a webhook endpoint at `https://<host>/api/webhooks/stripe`
-  for `checkout.session.*`, `payment_intent.payment_failed` and `charge.refunded`, and set `STRIPE_WEBHOOK_SECRET`.
-  Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`.
-- **Twilio:** set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` (A2P 10DLC registration is required for US texting).
-- **Documents:** stored privately under `STORAGE_DIR`. Use a persistent disk, or swap [src/lib/storage.ts](src/lib/storage.ts) for S3/Supabase Storage.
+Weavoa only hosts static files and can't run the API or database. So the app is split:
+
+```
+ Browser ──► yourname.weavoa.com        public/ (HTML/JS only)
+    │
+    └─────► snips-api.onrender.com      src/ (Node API)  ──►  Supabase: Postgres + private file bucket
+                                              ├──► Stripe (payments, webhooks)
+                                              └──► Twilio (SMS)
+```
+
+The pages call the API cross-site with a Bearer token (no cookies, since browsers block those
+cross-site). The API only accepts browser calls from the origins in `ALLOWED_ORIGINS`.
+
+**1. Supabase (database + document storage)**
+1. Create a project. Under **Connect**, copy the **Session pooler** connection string. That's `DATABASE_URL`.
+2. **Storage → New bucket** `snips-documents`, **private** (not public).
+3. **Storage → S3 Connection**: note the Endpoint and Region, and create an access key pair.
+
+**2. Render (API server)**
+1. **New → Blueprint**, pick this GitHub repo. It reads [render.yaml](render.yaml).
+2. Fill in the prompted values: the Supabase values above, `APP_URL` (the Render URL),
+   `FRONTEND_URL` and `ALLOWED_ORIGINS` (your `https://yourname.weavoa.com`), and Stripe/Twilio keys.
+   The build runs database migrations automatically.
+3. Create the first admin account once. In the Render **Shell**:
+   `npx tsx scripts/create-admin.ts admin@clinic.com "Susan Smith"` (it prompts for a password).
+   Don't run the dev seed in production.
+
+**3. Weavoa (web pages)**
+1. In [public/config.js](public/config.js), set `window.SNIPS_API_URL` to the Render URL. Commit and push.
+2. In Weavoa: import the GitHub repo, branch `main`, folder **`public`**.
+3. After each push, use Weavoa's "pull latest commit".
+
+**4. Stripe:** add a webhook endpoint `https://<render-url>/api/webhooks/stripe` for `checkout.session.*`,
+`payment_intent.payment_failed` and `charge.refunded`, and put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe`.
+
+**5. Twilio:** set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`. US texting needs A2P 10DLC registration.
+
+Local dev is unchanged: with `SNIPS_API_URL = ""` the API server also serves the pages at http://localhost:3000.
 
 ## Open items / needs verification
 

@@ -160,8 +160,8 @@ export default async function billingRoutes(app: FastifyInstance) {
           },
         },
       ],
-      success_url: `${config.APP_URL}/?paid=1`,
-      cancel_url: `${config.APP_URL}/?paid=0`,
+      success_url: `${config.FRONTEND_URL}/?paid=1`,
+      cancel_url: `${config.FRONTEND_URL}/?paid=0`,
     });
     await prisma.payment.update({ where: { id: payment.id }, data: { stripeCheckoutId: session.id } });
     await audit(u, "payment.checkout", "Payment", payment.id, null, { amountCents: payment.amountCents, session: session.id });

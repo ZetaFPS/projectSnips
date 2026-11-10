@@ -353,3 +353,54 @@ describe("dashboard", () => {
     expect(d.totals.revenueCents).toBeGreaterThan(0);
   });
 });
+
+describe("split hosting (pages on Weavoa, API elsewhere)", () => {
+  const SITE = "https://snips.weavoa.com";
+
+  it("allows CORS only from configured origins", async () => {
+    const app = await getApp();
+    const preflight = (origin: string) =>
+      app.inject({
+        method: "OPTIONS",
+        url: "/api/auth/login",
+        headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type,authorization,x-requested-with" },
+      });
+    const ok = await preflight(SITE);
+    expect(ok.headers["access-control-allow-origin"]).toBe(SITE);
+    expect(String(ok.headers["access-control-allow-headers"])).toContain("authorization");
+    const evil = await preflight("https://evil.example");
+    expect(evil.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("signs up and logs in cross-origin with a Bearer token, no cookie needed", async () => {
+    const app = await getApp();
+    const res = await app.inject({
+      method: "POST",
+      url: "/api/auth/register-org",
+      headers: { origin: SITE, "x-requested-with": "snips" },
+      payload: {
+        organization: { name: "Cross Origin Cats", contactName: "Kai", contactPhone: "8605550188" },
+        user: { name: "Kai", email: "kai@crossorigin.test", password: "long-enough-pw" },
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    expect(res.headers["access-control-allow-origin"]).toBe(SITE);
+    const me = await app.inject({ method: "GET", url: "/api/auth/me", headers: { origin: SITE, authorization: `Bearer ${res.json().token}` } });
+    expect(me.json().user.email).toBe("kai@crossorigin.test");
+    // Downloads must expose the filename header to cross-origin pages.
+    const pdf = await app.inject({
+      method: "GET",
+      url: `/api/billing/${me.json().user.organizationId}/${eventId}/quote.pdf`,
+      headers: { origin: SITE, authorization: `Bearer ${res.json().token}` },
+    });
+    expect(String(pdf.headers["access-control-expose-headers"])).toContain("content-disposition");
+  });
+
+  it("issues single-use stream tickets and rejects bad ones", async () => {
+    const t = await paws.post("/api/stream/ticket");
+    expect(t.status).toBe(200);
+    expect(t.body.ticket).toMatch(/^[\w-]{20,}$/);
+    expect((await anon.post("/api/stream/ticket")).status).toBe(401);
+    expect((await anon.get("/api/stream?ticket=not-a-real-ticket")).status).toBe(401);
+  });
+});
