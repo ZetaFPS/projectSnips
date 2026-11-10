@@ -1,0 +1,9 @@
+{
+  "name": "Snips · Lebanon Veterinary Hospital",
+  "short_name": "Snips",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#214598",
+  "icons": [{ "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+}

@@ -4,9 +4,10 @@ import { boot } from "../main.js";
 
 export function loginView(main) {
   main.innerHTML = `<div class="auth-wrap">
+    <img class="auth-logo" src="img/snips-logo.png" alt="Snips: When Less is More" width="220" height="199">
     <div class="card">
       <h1>Log in to Snips</h1>
-      <p class="muted">Spay/neuter day registration for rescues and the clinic.</p>
+      <p class="muted">Spay/neuter day registration with Lebanon Veterinary Hospital.</p>
       <form id="f" class="stack">
         ${field("Email or phone number", `<input name="identifier" autocomplete="username" required>`)}
         ${field("Password", `<input name="password" type="password" autocomplete="current-password" required>`)}
@@ -30,6 +31,7 @@ export function loginView(main) {
 
 export function signupView(main) {
   main.innerHTML = `<div class="auth-wrap">
+    <img class="auth-logo" src="img/snips-logo.png" alt="Snips: When Less is More" width="220" height="199">
     <div class="card">
       <h1>Create your organization's account</h1>
       <p class="muted">You'll use this to register animals and get updates on event day.</p>

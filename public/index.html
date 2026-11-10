@@ -3,22 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0f766e">
-<title>Snips</title>
+<meta name="theme-color" content="#214598">
+<meta name="description" content="Snips: spay/neuter day registration by Lebanon Veterinary Hospital.">
+<title>Snips · Lebanon Veterinary Hospital</title>
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
+<!-- Same typefaces as lebanonvh.com: Merriweather headings, Open Sans text -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather:wght@300;700&family=Open+Sans:wght@400;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar hidden" id="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="#/">Snips</a>
+    <a class="brand" href="#/" aria-label="Snips home"><img src="img/snips-mark.png" alt="" width="54" height="30"><span>Snips</span></a>
     <nav class="nav" id="nav"></nav>
     <div class="topbar-right">
       <select class="event-select" id="event-select" aria-label="Event"></select>
-      <button class="btn small" id="logout">Log out</button>
+      <button class="btn small outline" id="logout">Log out</button>
     </div>
   </div>
 </header>
 <main id="main"><p class="muted">Loading…</p></main>
+<footer class="site-footer">Snips is a service of <a href="https://lebanonvh.com" target="_blank" rel="noopener">Lebanon Veterinary Hospital</a> · Lebanon, CT</footer>
 <div id="toasts" aria-live="polite"></div>
 <script src="config.js"></script>
 <script type="module" src="js/main.js"></script>

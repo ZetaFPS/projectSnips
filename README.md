@@ -126,13 +126,13 @@ Supabase holds the database and the uploaded documents. Both free plans cost $0:
    gives the service, e.g. `https://snips.onrender.com`. You can set it after the first deploy).
    Leave Stripe and Twilio blank until you want them. Database migrations run automatically on every deploy.
 3. Create the first admin account once, **from your own computer** (Render's free plan has no Shell tab).
-   In any terminal, in this project folder:
+   In a terminal in this project folder, run:
    ```
-   npm run create-admin -- --db "<Supabase Session pooler connection string>" --email admin@clinic.com --name "Susan Smith"
+   npm run create-admin -- --live
    ```
-   It shows which database it's about to change, asks for a password, and adds a starting price list
-   with placeholder amounts. Forgot the password? Run it again with `--reset` instead of `--name`.
-   Without `--db` it uses your *local* dev database, not the live one. Don't run the dev seed in production.
+   It asks you to paste your Supabase connection string, then your login email, name and a password,
+   and shows which database it changed. It also adds a starting price list with placeholder amounts.
+   Forgot the password? Run `npm run create-admin -- --live --reset`. Don't run the dev seed in production.
    More clinic accounts can then be added in the app under **Settings → Staff accounts**.
 4. Open the address, log in as that admin, and create the first event.
 

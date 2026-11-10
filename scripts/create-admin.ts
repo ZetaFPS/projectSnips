@@ -1,16 +1,18 @@
 // Creates a clinic admin/staff account, or resets an existing account's password.
 //
-//   npm run create-admin -- --db "<Supabase connection string>" --email you@clinic.com --name "Your Name"
-//   npm run create-admin -- --db "<...>" --email you@clinic.com --reset      (new password for existing account)
-//   options: --role STAFF   (default ADMIN)
+// Easiest (asks for everything, nothing to escape):
+//   npm run create-admin -- --live            create an account on the live database
+//   npm run create-admin -- --live --reset    set a new password for an existing account
 //
-// --db works in any terminal (PowerShell, Git Bash, Command Prompt). Without it, the
-// script uses DATABASE_URL from the environment / .env, i.e. your LOCAL dev database.
+// Optional flags instead of answering prompts: --db "<connection string>" --email you@clinic.com
+// --name "Your Name" --role STAFF (default ADMIN).
+// Without --live or --db, it uses DATABASE_URL from .env, i.e. your LOCAL dev database.
 import { parseArgs } from "node:util";
-import { createInterface } from "node:readline/promises";
+import { createInterface } from "node:readline";
 
 const { values: args } = parseArgs({
   options: {
+    live: { type: "boolean", default: false },
     db: { type: "string" },
     email: { type: "string" },
     name: { type: "string" },
@@ -19,43 +21,75 @@ const { values: args } = parseArgs({
   },
 });
 
-if (args.db) process.env.DATABASE_URL = args.db.trim(); // must be set before Prisma loads
+// Line reader that also works when several answers arrive at once (pasted together).
+const rl = createInterface({ input: process.stdin });
+const pending: string[] = [];
+const waiting: ((line: string | null) => void)[] = [];
+let inputClosed = false;
+rl.on("line", (l) => { const w = waiting.shift(); if (w) w(l); else pending.push(l); });
+rl.on("close", () => { inputClosed = true; waiting.splice(0).forEach((w) => w(null)); });
+const fail = (msg: string): never => {
+  console.error(`\n${msg}\n`);
+  rl.close();
+  process.exit(1);
+};
+const ask = async (q: string): Promise<string> => {
+  process.stdout.write(q);
+  const line = pending.length ? pending.shift()! : inputClosed ? null : await new Promise<string | null>((r) => waiting.push(r));
+  if (line === null) fail("No answer given.");
+  return line!.trim();
+};
+
+let dbUrl = args.db?.trim();
+if (args.live && !dbUrl) {
+  console.log("\nPaste your Supabase connection string (Supabase > Connect > Session pooler),");
+  console.log("with your database password in place of [YOUR-PASSWORD], then press Enter.");
+  dbUrl = (await ask("Connection string: ")).replace(/^["']|["']$/g, "");
+}
+if (dbUrl) {
+  if (!/^postgres(ql)?:\/\//.test(dbUrl)) fail("That doesn't look like a connection string. It should start with postgresql://");
+  if (/\[|\]/.test(dbUrl)) fail("The connection string still has [ ] in it. Replace [YOUR-PASSWORD], brackets included, with your database password.");
+  process.env.DATABASE_URL = dbUrl; // must be set before Prisma loads
+}
+
 const { prisma } = await import("../src/db.js");
 const { hashPassword } = await import("../src/lib/auth.js");
 const { DEFAULT_PRICE_RULES } = await import("../src/services/billing.js");
 
-const usage = () => {
-  console.error('Usage: npm run create-admin -- --db "<connection string>" --email you@clinic.com --name "Your Name" [--role STAFF] [--reset]');
-  process.exit(1);
-};
-const email = args.email?.trim().toLowerCase();
-if (!email || !email.includes("@") || !["ADMIN", "STAFF"].includes(args.role!)) usage();
-if (!args.reset && !args.name) usage();
-
 // Show exactly which database this will change.
-const url = new URL(process.env.DATABASE_URL ?? "");
-const target = `${url.hostname}${url.pathname}`;
-const isLocal = ["localhost", "127.0.0.1"].includes(url.hostname);
-console.log(`\nDatabase: ${target}  ${isLocal ? "(LOCAL dev database on this computer, NOT the live site)" : "(live)"}`);
-
-const rl = createInterface({ input: process.stdin, output: process.stdout });
-if (isLocal && !args.db) {
-  const ok = await rl.question('No --db given, so this is your local database. Continue anyway? (y/N) ');
-  if (!/^y/i.test(ok)) { rl.close(); process.exit(0); }
+let url: URL;
+try {
+  url = new URL(process.env.DATABASE_URL ?? "");
+} catch {
+  fail("Couldn't read that connection string. Copy it again from Supabase.");
+}
+const isLocal = ["localhost", "127.0.0.1"].includes(url!.hostname);
+console.log(`\nDatabase: ${url!.hostname}${url!.pathname}  ${isLocal ? "(LOCAL dev database on this computer, NOT the live site)" : "(live)"}`);
+if (isLocal && !dbUrl) {
+  const ok = await ask("This is your local test database, not the live site. Continue anyway? (y/N) ");
+  if (!/^y/i.test(ok)) { console.log('To use the live database, run:  npm run create-admin -- --live'); rl.close(); process.exit(0); }
 }
 
 await prisma.$queryRaw`SELECT 1`.catch((e: Error) => {
-  console.error("\nCan't connect to that database:", e.message.split("\n").find((l) => l.trim()) ?? e.message);
-  process.exit(1);
+  const line = e.message.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? e.message;
+  fail(`Can't connect to that database: ${line}\nCheck the password in the connection string.`);
 });
+console.log("Connected.\n");
+
+if (!["ADMIN", "STAFF"].includes(args.role!)) fail("--role must be ADMIN or STAFF");
+const email = (args.email ?? (await ask("Login email: "))).trim().toLowerCase();
+if (!email.includes("@")) fail("That isn't an email address.");
 
 const existing = await prisma.user.findUnique({ where: { email } });
-if (args.reset && !existing) { console.error(`\nNo account with email ${email} in this database.`); process.exit(1); }
-if (!args.reset && existing) { console.error(`\nAn account with ${email} already exists. Add --reset to set a new password.`); process.exit(1); }
+if (args.reset && !existing) fail(`No account with email ${email} in this database. Run without --reset to create it.`);
+if (!args.reset && existing) fail(`An account with ${email} already exists. Run again with --reset to set a new password.`);
 
-const password = process.env.SNIPS_ADMIN_PASSWORD ?? (await rl.question("New password (10+ characters): ")).trim();
+const name = args.reset ? "" : (args.name ?? (await ask("Your name (shown in the app): "))).trim();
+if (!args.reset && !name) fail("A name is required.");
+
+const password = process.env.SNIPS_ADMIN_PASSWORD ?? (await ask("Choose a password for logging in (10+ characters): "));
 rl.close();
-if (password.length < 10) { console.error("Password must be at least 10 characters."); process.exit(1); }
+if (password.length < 10) fail("Password must be at least 10 characters.");
 
 if (existing) {
   await prisma.user.update({ where: { id: existing.id }, data: { passwordHash: await hashPassword(password), active: true } });
@@ -63,7 +97,7 @@ if (existing) {
   console.log(`\nPassword reset for ${existing.role} ${email}.`);
 } else {
   const user = await prisma.user.create({
-    data: { email, name: args.name!.trim(), role: args.role as "ADMIN" | "STAFF", passwordHash: await hashPassword(password) },
+    data: { email, name, role: args.role as "ADMIN" | "STAFF", passwordHash: await hashPassword(password) },
   });
   console.log(`\nCreated ${user.role} account ${user.email}.`);
 }
