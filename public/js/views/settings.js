@@ -1,6 +1,6 @@
 // Settings: events, price list, clinic staff accounts.
 import { api, patch, post, put } from "../api.js";
-import { $, $$, act, esc, field, fmtDate, isoDay, modal, money, readForm, SEX, SPECIES } from "../ui.js";
+import { $, $$, act, esc, field, fmtDate, isoDay, modal, money, readForm, SEX, SPECIES, toast } from "../ui.js";
 import { isAdmin, loadEvents, setEvent, state } from "../state.js";
 import { render } from "../main.js";
 
@@ -61,9 +61,25 @@ async function eventsTab(el, admin) {
   }));
 }
 
+const isVoucher = (code) => code.startsWith("CT_VOUCHER_");
+
 async function pricesTab(el) {
-  const rules = await api("/api/price-rules");
+  const all = await api("/api/price-rules");
+  const rules = all.filter((r) => !isVoucher(r.code));
+  const ORDER = ["CT_VOUCHER_CAT_SPAY", "CT_VOUCHER_CAT_NEUTER", "CT_VOUCHER_DOG_SPAY", "CT_VOUCHER_DOG_NEUTER"];
+  const vouchers = all.filter((r) => isVoucher(r.code)).sort((a, b) => ORDER.indexOf(a.code) - ORDER.indexOf(b.code));
   el.innerHTML = `<div class="card">
+    <h2>CT voucher credits</h2>
+    <p class="muted small">When a rescue enters a CT voucher #, this credit is subtracted from their bill automatically.
+      LVH bills the state for these amounts each month (see <a href="#/vouchers">CT vouchers</a>).
+      Changing an amount also updates vouchers already entered for open events, unless an animal's credit was changed by hand.</p>
+    <div class="table-wrap"><table><tr><th>Procedure</th><th class="num">Credit</th><th></th></tr>
+      ${vouchers.map((r) => `<tr><td><strong>${esc(r.description.replace(/^CT voucher credit \((.*)\)$/, "$1"))}</strong>
+          ${r.amountCents === 0 ? ' <span class="badge pay-PENDING">not set</span>' : ""}</td>
+        <td class="num">${money(-r.amountCents)}</td>
+        <td class="num"><button class="btn small" data-voucher="${esc(r.code)}">Edit</button></td></tr>`).join("")}
+    </table></div></div>
+    <div class="card">
     <div class="spread"><h2>Price list</h2><button class="btn primary" id="new-rule">+ Add price</button></div>
     <p class="muted small">Spay/neuter prices are added to each animal automatically when it's registered, based on species and sex
       (codes like CAT_SPAY). Changes apply to animals registered afterward. To change an animal that's already registered, open it.</p>
@@ -88,6 +104,19 @@ async function pricesTab(el) {
     const d = await modal({ title: "Add a price", body: ruleForm(), submit: "Add" });
     if (d) act(null, () => save(d.code.toUpperCase(), d), "Added");
   };
+  $$("[data-voucher]", el).forEach((b) => (b.onclick = async () => {
+    const r = vouchers.find((x) => x.code === b.dataset.voucher);
+    const d = await modal({
+      title: r.description,
+      body: field("Credit amount ($)", `<input name="credit" data-type="cents" required inputmode="decimal" value="${(-r.amountCents / 100).toFixed(2)}">`,
+        "Enter the amount the state reimburses for this procedure. It's subtracted from the rescue's bill."),
+    });
+    if (d) act(null, async () => {
+      const res = await put(`/api/price-rules/${r.code}`, { description: r.description, amountCents: -Math.abs(d.credit), active: true, species: r.species, sex: r.sex });
+      await pricesTab(el);
+      if (res.vouchersUpdated) toast(`Updated ${res.vouchersUpdated} voucher credit${res.vouchersUpdated === 1 ? "" : "s"} already entered`);
+    }, "Saved");
+  }));
   $$("[data-code]", el).forEach((b) => (b.onclick = async () => {
     const r = rules.find((x) => x.code === b.dataset.code);
     const d = await modal({ title: `Edit ${r.description}`, body: ruleForm(r) });

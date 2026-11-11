@@ -15,7 +15,9 @@ function estimate(f) {
   const surgery = sex && sex !== "UNKNOWN" && species !== "OTHER" ? prices[`${species}_${sex === "FEMALE" ? "SPAY" : "NEUTER"}`] : null;
   const { requestedServices } = readChoices(f);
   const extras = requestedServices.reduce((s, c) => s + (prices[c] ?? 0), 0);
-  return { surgery: surgery ?? null, extras };
+  const hasVoucher = f.elements.ctVoucherNumber.value.trim() !== "";
+  const credit = hasVoucher && surgery != null ? -(prices[`CT_VOUCHER_${species}_${sex === "FEMALE" ? "SPAY" : "NEUTER"}`] ?? 0) : 0;
+  return { surgery: surgery ?? null, extras, credit };
 }
 
 const animalCard = (defaults = {}) => {
@@ -87,15 +89,15 @@ export async function addAnimalsView(main) {
       $("[data-remove]", f).classList.toggle("hidden", forms.length === 1);
       const e = estimate(f);
       if (e.surgery == null) unpriced++;
-      total += (e.surgery ?? 0) + e.extras;
+      total += (e.surgery ?? 0) + e.extras - e.credit;
       $("[data-est]", f).textContent = e.surgery == null
         ? `Surgery priced by the clinic once sex is known${e.extras ? ` · services ${money(e.extras)}` : ""}.`
-        : `Estimated: ${money(e.surgery + e.extras)} (surgery ${money(e.surgery)}${e.extras ? ` + services ${money(e.extras)}` : ""}).`;
+        : `Estimated: ${money(e.surgery + e.extras - e.credit)} (surgery ${money(e.surgery)}${e.extras ? ` + services ${money(e.extras)}` : ""}${e.credit ? ` − CT voucher credit ${money(e.credit)}` : ""}).`;
     });
     $("#count").textContent = `${forms.length} animal${forms.length === 1 ? "" : "s"}`;
     $("#total").textContent = !Object.keys(prices).length ? ""
       : unpriced === forms.length && total === 0 ? "Choose each animal's sex to see an estimated price."
-      : `Estimated ${money(total)}${unpriced ? ` (${unpriced} not priced until sex is known)` : ""} · CT vouchers are deducted from your invoice`;
+      : `Estimated ${money(total)}${unpriced ? ` (${unpriced} not priced until sex is known)` : ""} · CT voucher credits are subtracted`;
     $("#save").textContent = `Register ${forms.length} animal${forms.length === 1 ? "" : "s"}`;
   };
   const addCard = () => {
@@ -116,6 +118,7 @@ export async function addAnimalsView(main) {
     }
     refresh();
   });
+  cards.addEventListener("input", (e) => { if (e.target.name === "ctVoucherNumber") refresh(); });
   cards.addEventListener("submit", (e) => e.preventDefault()); // Enter key shouldn't reload the page
   cards.addEventListener("click", (e) => {
     if (e.target.closest("[data-remove]")) { e.target.closest("[data-animal]").remove(); refresh(); }

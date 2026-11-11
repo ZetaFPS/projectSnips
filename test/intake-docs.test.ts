@@ -56,17 +56,19 @@ describe("intake form (SNIPs Surgery Intake Form)", () => {
     });
     expect(r.status).toBe(201);
     const id = r.body[0].id;
+    // The voucher credit is whatever the admin has set (other test files may change it).
+    const vc = (await prisma.priceRule.findUniqueOrThrow({ where: { code: "CT_VOUCHER_CAT_SPAY" } })).amountCents;
     expect(r.body[0].feral).toBe(true);
     expect(r.body[0].ctVoucherNumber).toBe("CT-55501");
     const lines = async () =>
       (await prisma.charge.findMany({ where: { animalId: id } })).map((c) => `${c.priceRuleCode}:${c.amountCents}`).sort();
-    expect(await lines()).toEqual(["CAT_SPAY:16000", "FVRCP_VACCINE:0", "MICROCHIP_LVH:4500", "RABIES_VACCINE:0", "TATTOO:1000"]);
+    expect(await lines()).toEqual(["CAT_SPAY:16000", `CT_VOUCHER_CAT_SPAY:${vc}`, "FVRCP_VACCINE:0", "MICROCHIP_LVH:4500", "RABIES_VACCINE:0", "TATTOO:1000"].sort());
 
     // Dropping a service removes only that line; an admin's price change on another line is kept.
     const spay = await prisma.charge.findFirstOrThrow({ where: { animalId: id, priceRuleCode: "CAT_SPAY" } });
     await admin.patch(`/api/charges/${spay.id}`, { amountCents: 15000 });
     await whiskers.patch(`/api/animals/${id}`, { requestedServices: ["MICROCHIP_LVH"] });
-    expect(await lines()).toEqual(["CAT_SPAY:15000", "FVRCP_VACCINE:0", "MICROCHIP_LVH:4500", "RABIES_VACCINE:0"]);
+    expect(await lines()).toEqual(["CAT_SPAY:15000", `CT_VOUCHER_CAT_SPAY:${vc}`, "FVRCP_VACCINE:0", "MICROCHIP_LVH:4500", "RABIES_VACCINE:0"].sort());
   });
 
   it("lets the clinic add/edit the CT voucher # anytime; shelters only before check-in", async () => {

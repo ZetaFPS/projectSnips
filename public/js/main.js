@@ -10,6 +10,7 @@ import { billView } from "./views/bill.js";
 import { dashboardView, animalsListView, orgsView } from "./views/clinic.js";
 import { settingsView } from "./views/settings.js";
 import { drugsView } from "./views/drugs.js";
+import { vouchersView } from "./views/vouchers.js";
 
 const main = $("#main");
 
@@ -27,6 +28,7 @@ const ROUTES = [
   ["/profile", { view: profileView }],
   ["/drugs", { view: drugsView, clinic: true }],
   ["/settings", { view: settingsView, clinic: true }],
+  ["/vouchers", { view: vouchersView, admin: true, live: true }],
 ];
 
 function match(path) {
@@ -46,7 +48,7 @@ function renderHeader() {
   if (!state.me) return bar.classList.add("hidden");
   bar.classList.remove("hidden");
   const links = isClinic()
-    ? [["/", "Dashboard"], ["/animals", "Animals"], ["/orgs", "Organizations"], ["/add", "Add animals"], ["/drugs", "Controlled drugs"], ["/settings", isAdmin() ? "Settings" : "Events"]]
+    ? [["/", "Dashboard"], ["/animals", "Animals"], ["/orgs", "Organizations"], ["/add", "Add animals"], ["/drugs", "Controlled drugs"], ...(isAdmin() ? [["/vouchers", "CT vouchers"]] : []), ["/settings", isAdmin() ? "Settings" : "Events"]]
     : [["/", "My animals"], ["/add", "Add animals"], ["/bill", "Bill & payment"], ["/profile", "Our info"]];
   const path = currentPath();
   $("#nav").innerHTML = links
@@ -68,6 +70,7 @@ export async function render() {
   if (!found.route.public && !state.me) { location.hash = "#/login"; return; }
   if (found.route.public && state.me) { location.hash = "#/"; return; }
   if (found.route.clinic && !isClinic()) { location.hash = "#/"; return; }
+  if (found.route.admin && !isAdmin()) { location.hash = "#/"; return; }
   renderHeader();
   try {
     await found.route.view(main, found.params);

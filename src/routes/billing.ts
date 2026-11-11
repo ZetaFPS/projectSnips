@@ -6,7 +6,7 @@ import { requireAdmin, requireClinic, requireUser } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
 import { badRequest, conflict, HttpError, notFound } from "../lib/errors.js";
 import { publish } from "../lib/realtime.js";
-import { orgBill } from "../services/billing.js";
+import { applyVoucherRuleChange, isVoucherCode, orgBill } from "../services/billing.js";
 import { quotePdf } from "../services/pdf.js";
 import { getStripe, verifyWebhook } from "../services/stripe.js";
 import { assertOrgAccess, idParam, parse, scopedAnimal } from "./_util.js";
@@ -32,17 +32,27 @@ export default async function billingRoutes(app: FastifyInstance) {
     const body = parse(
       z.object({
         description: z.string().trim().min(1).max(200),
-        amountCents: cents.min(0),
+        amountCents: cents,
         species: z.enum(["CAT", "DOG", "OTHER"]).nullable().optional(),
         sex: z.enum(["MALE", "FEMALE", "UNKNOWN"]).nullable().optional(),
         active: z.boolean().optional(),
       }),
       req.body,
     );
+    // CT voucher codes are credits (zero or negative); everything else is a charge.
+    if (isVoucherCode(code) ? body.amountCents > 0 : body.amountCents < 0) {
+      throw badRequest(isVoucherCode(code) ? "A CT voucher credit must be zero or negative" : "Prices can't be negative");
+    }
     const before = await prisma.priceRule.findUnique({ where: { code } });
-    const rule = await prisma.priceRule.upsert({ where: { code }, create: { code, ...body }, update: body });
-    await audit(u, "priceRule.upsert", "PriceRule", rule.id, before, rule);
-    return rule;
+    const { rule, updated } = await prisma.$transaction(async (tx) => {
+      const rule = await tx.priceRule.upsert({ where: { code }, create: { code, ...body }, update: body });
+      // New voucher credit amount -> update vouchers already entered on open events.
+      const updated = before ? await applyVoucherRuleChange(tx, code, before.amountCents, rule.amountCents) : 0;
+      await audit(u, "priceRule.upsert", "PriceRule", rule.id, before, { ...rule, vouchersUpdated: updated }, tx);
+      return { rule, updated };
+    });
+    if (updated) publish({ type: "charge.changed", organizationId: null });
+    return { ...rule, vouchersUpdated: updated };
   });
 
   // ─── Charges (admin sets/edits individual and group pricing) ─────────────

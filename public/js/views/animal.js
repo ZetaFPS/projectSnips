@@ -237,7 +237,7 @@ export async function animalView(main, { id }) {
   $("#edit-ct", main)?.addEventListener("click", async () => {
     const d = await modal({
       title: "CT voucher #",
-      body: field("CT voucher number", `<input name="ctVoucherNumber" data-empty="null" value="${esc(a.ctVoucherNumber ?? "")}" autofocus>`, "Leave blank to remove. Add the voucher's credit as a discount under Cost."),
+      body: field("CT voucher number", `<input name="ctVoucherNumber" data-empty="null" value="${esc(a.ctVoucherNumber ?? "")}" autofocus>`, "The voucher credit is added to the bill automatically (amounts are set under Settings > Prices). Leave blank to remove it."),
     });
     if (d) act(null, async () => { await patch(`/api/animals/${id}`, { ctVoucherNumber: d.ctVoucherNumber ?? null }); await reload(); }, "Saved");
   });

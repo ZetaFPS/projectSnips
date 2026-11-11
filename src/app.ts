@@ -21,6 +21,7 @@ import recordRoutes from "./routes/records.js";
 import controlledRoutes from "./routes/controlled.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import clinicalDocRoutes from "./routes/clinical-docs.js";
+import reportRoutes from "./routes/reports.js";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public");
 
@@ -80,6 +81,7 @@ export async function buildApp(opts: { logger?: boolean; rateLimit?: boolean } =
   await app.register(controlledRoutes);
   await app.register(dashboardRoutes);
   await app.register(clinicalDocRoutes);
+  await app.register(reportRoutes);
 
   // Also touches the database, so the keep-alive ping keeps Supabase's free
   // project from pausing between events.
