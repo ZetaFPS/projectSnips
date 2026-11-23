@@ -3,6 +3,7 @@ import { api, connectLive, post, tokenStore } from "./api.js";
 import { $, esc, fmtDate, toast } from "./ui.js";
 import { isAdmin, isClinic, loadEvents, setEvent, state } from "./state.js";
 import { loginView, signupView } from "./views/auth.js";
+import { homeView } from "./views/home.js";
 import { shelterHome, profileView } from "./views/shelter.js";
 import { addAnimalsView } from "./views/add-animals.js";
 import { animalView } from "./views/animal.js";
@@ -18,7 +19,8 @@ const main = $("#main");
 const ROUTES = [
   ["/login", { view: loginView, public: true }],
   ["/signup", { view: signupView, public: true }],
-  ["/", { view: (m) => (isClinic() ? dashboardView(m) : shelterHome(m)), live: true }],
+  // Signed-out visitors get the public homepage at "/"; signed-in users get their dashboard.
+  ["/", { view: (m) => (isClinic() ? dashboardView(m) : shelterHome(m)), guestView: homeView, live: true }],
   ["/add", { view: addAnimalsView }],
   ["/animals", { view: animalsListView, live: true, clinic: true }],
   ["/animal/:id", { view: animalView, live: true }],
@@ -45,8 +47,13 @@ const currentPath = () => (location.hash.slice(1) || "/").split("?")[0];
 
 function renderHeader() {
   const bar = $("#topbar");
-  if (!state.me) return bar.classList.add("hidden");
   bar.classList.remove("hidden");
+  const signedIn = !!state.me;
+  $("#topbar-user").classList.toggle("hidden", !signedIn);
+  $("#topbar-public").classList.toggle("hidden", signedIn);
+  $("#topbar-nav").classList.toggle("hidden", !signedIn);
+  if (!signedIn) return;
+  $("#user-chip").textContent = state.me.name ?? "";
   const links = isClinic()
     ? [["/", "Dashboard"], ["/animals", "Animals"], ["/orgs", "Organizations"], ["/add", "Add animals"], ["/drugs", "Controlled drugs"], ...(isAdmin() ? [["/vouchers", "CT vouchers"]] : []), ["/settings", isAdmin() ? "Settings" : "Events"]]
     : [["/", "My animals"], ["/add", "Add animals"], ["/bill", "Bill & payment"], ["/profile", "Our info"]];
@@ -67,13 +74,15 @@ export async function render() {
   const path = currentPath();
   const found = match(path);
   if (!found) { location.hash = "#/"; return; }
-  if (!found.route.public && !state.me) { location.hash = "#/login"; return; }
+  const guest = !state.me && found.route.guestView;
+  if (!found.route.public && !state.me && !guest) { location.hash = "#/login"; return; }
   if (found.route.public && state.me) { location.hash = "#/"; return; }
   if (found.route.clinic && !isClinic()) { location.hash = "#/"; return; }
   if (found.route.admin && !isAdmin()) { location.hash = "#/"; return; }
   renderHeader();
+  document.body.classList.toggle("is-home", !!guest);
   try {
-    await found.route.view(main, found.params);
+    await (guest ? found.route.guestView : found.route.view)(main, found.params);
   } catch (e) {
     if (seq !== renderSeq) return;
     main.innerHTML = `<div class="card"><h2>Couldn't load this page</h2><p class="muted">${esc(e.message)}</p>
@@ -125,7 +134,7 @@ export async function logout() {
   await post("/api/auth/logout").catch(() => {});
   tokenStore.set(null);
   try { localStorage.removeItem("snips_event"); } catch { /* ignore */ }
-  location.hash = "#/login";
+  location.hash = "#/";
   boot();
 }
 

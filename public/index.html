@@ -20,11 +20,21 @@
 <header class="topbar hidden" id="topbar">
   <div class="topbar-inner">
     <a class="brand" href="#/" aria-label="Snips home"><img src="img/snips-mark.png" alt="" width="54" height="30"><span>Snips</span></a>
-    <nav class="nav" id="nav"></nav>
-    <div class="topbar-right">
-      <select class="event-select" id="event-select" aria-label="Event"></select>
+    <div class="topbar-right" id="topbar-user">
+      <label class="event-picker">
+        <span class="event-picker-label">Event</span>
+        <select class="event-select" id="event-select" aria-label="Event"></select>
+      </label>
+      <span class="user-chip" id="user-chip"></span>
       <button class="btn small outline" id="logout">Log out</button>
     </div>
+    <div class="topbar-right hidden" id="topbar-public">
+      <a class="btn small outline" href="#/login">Log in</a>
+      <a class="btn small primary" href="#/signup">Register your rescue</a>
+    </div>
+  </div>
+  <div class="topbar-nav" id="topbar-nav">
+    <nav class="nav" id="nav" aria-label="Main"></nav>
   </div>
 </header>
 <main id="main"><p class="muted">Loading…</p></main>
