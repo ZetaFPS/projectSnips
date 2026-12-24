@@ -8,7 +8,7 @@ import { TEST_ENV } from "../vitest.config.js";
 const SERVER = process.env.TEST_DB_SERVER ?? "postgresql://snips:snips@localhost:5433";
 
 export default async function setup() {
-  const name = `snips_test_${Date.now()}`;
+  const name = `snips_test_${Date.now()}_${process.pid}`;
   const admin = new PrismaClient({ datasourceUrl: `${SERVER}/postgres` });
   await admin.$executeRawUnsafe(`CREATE DATABASE "${name}"`);
   const url = `${SERVER}/${name}`;

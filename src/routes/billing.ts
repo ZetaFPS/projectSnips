@@ -142,6 +142,7 @@ export default async function billingRoutes(app: FastifyInstance) {
     assertOrgAccess(u, orgId);
     const bill = await orgBill(orgId, eventId);
     if (!bill.allAnimalsDone) throw conflict("Payment opens once all animals have finished processing", "NOT_READY");
+    if (bill.pendingCount) throw conflict("The clinic is still finalizing your bill. Payment opens once all work is signed off", "NOT_SIGNED_OFF");
     if (bill.balanceCents <= 0) throw conflict("Nothing to pay", "NO_BALANCE");
     const stripe = getStripe();
     if (!stripe) throw new HttpError(503, "Online payments are not configured", "STRIPE_DISABLED");

@@ -100,6 +100,10 @@ async function main() {
       });
       await addDefaultCharges(prisma, animal, admin.id);
       if (done) {
+        await prisma.charge.updateMany({
+          where: { animalId: animal.id, workStatus: "REQUESTED" },
+          data: { workStatus: "DONE", workById: admin.id, workByName: DEV_USERS.admin.name, workAt: new Date() },
+        });
         await prisma.vaccination.create({
           data: {
             animalId: animal.id, type: "RABIES", source: "ADMINISTERED_HERE", manufacturer: "Boehringer Ingelheim",

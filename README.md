@@ -29,7 +29,7 @@ npm run db:start        # terminal 1: local Postgres on :5433 (data in .pgdata/)
 npm run db:migrate      # terminal 2: create tables + retention triggers
 npm run db:seed         # realistic test data
 npm run dev             # http://localhost:3000
-npm test                # 24 integration tests on a throwaway database
+npm test                # integration tests on a throwaway database
 ```
 
 Dev logins are in [prisma/dev-users.ts](prisma/dev-users.ts): an admin, a tech, and three shelters
@@ -70,10 +70,13 @@ Animals are *voided* instead.
    voucher (`V00042`) and a procedure charge from the price list (by species and sex).
 2. **Check-in → In progress → Completed → Ready for pickup → Picked up:** staff press status buttons.
    Every change is timestamped, logged, and pushed live to dashboards.
+   Admins can cap cats and dogs per event (`maxCats` / `maxDogs`). Shelters can't pass the cap; the clinic can.
+   Under **Work done**, staff mark each requested item done or not done, and add anything asked for at drop-off.
+   Signing work off is what bills it (`Charge.workStatus`); until then it's only an estimate.
 3. **Ready for pickup:** once *all* of an org's animals are ready, the primary contact (and pickup
    person) gets one SMS (FR-004). Orgs can opt in to a text per animal (`notifyEachAnimal`).
 4. **Billing:** the admin adjusts per-animal or group charges. Quote/invoice PDFs are available at any time.
-   **Online payment opens only when every animal is done.** Stripe webhooks mark it Paid/Failed.
+   **Online payment opens only when every animal is done and all work is signed off.** Stripe webhooks mark it Paid/Failed.
    Staff can also record cash, check, or card payments in the clinic.
 5. **After:** Cornerstone view (labeled fields, copy one field or the whole record) and CSV/Excel export.
 
@@ -83,7 +86,7 @@ Animals are *voided* instead.
 |---|---|
 | Auth | `POST /api/auth/register-org`, `POST /api/auth/login` (email or phone), `POST /api/auth/logout`, `GET /api/auth/me`, `GET/POST /api/users` (admin) |
 | Orgs / events | `GET/PATCH /api/organizations[/:id]`, `GET/POST/PATCH /api/events` |
-| Animals | `GET /api/animals?eventId&status&q=` (name/voucher/crate), `POST /api/animals/batch`, `GET/PATCH /api/animals/:id`, `POST /api/animals/:id/status`, `/void`, `/notes`, `GET /api/animals/:id/cornerstone` |
+| Animals | `GET /api/animals?eventId&status&q=` (name/voucher/crate), `POST /api/animals/batch`, `GET/PATCH /api/animals/:id`, `POST /api/animals/:id/status`, `/void`, `/notes`, `GET /api/animals/:id/cornerstone`, `POST /api/animals/:id/work` (add an item), `POST /api/animals/:id/work/status` (sign off), `PUT /api/animals/:id/heartworm-result` |
 | Records | `POST /api/animals/:id/vaccinations`, `PATCH /api/vaccinations/:id`, `GET /api/vaccinations/:id/certificate.pdf`, `POST /api/vaccinations/:id/certificate` (file a copy), `POST /api/animals/:id/documents` (multipart), `GET /api/documents/:id/download` |
 | Pricing | `GET /api/price-rules`, `PUT /api/price-rules/:code`, `POST/PATCH/DELETE /api/charges` |
 | Billing | `GET /api/billing/:org/:event`, `GET …/quote.pdf?kind=quote\|invoice`, `POST …/checkout` (Stripe), `POST …/payments` (in-clinic), `POST /api/webhooks/stripe` |

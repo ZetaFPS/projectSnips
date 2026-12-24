@@ -13,6 +13,14 @@ export async function billView(main, { id: orgId }) {
   if (!ev) { main.innerHTML = noEventCard(); return; }
   const b = await api(`/api/billing/${orgId}/${ev.id}`);
   const base = `/api/billing/${orgId}/${ev.id}`;
+  const estBalance = b.estimatedTotalCents - b.paidCents;
+  const isDone = (a) => ["COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"].includes(a.status);
+  const waiting = b.animals.filter((a) => isDone(a) && a.pendingCount);
+  const workLine = (l) => {
+    const text = `${esc(l.description)} ${money(l.amountCents)}`;
+    if (l.workStatus === "NOT_DONE") return `<span class="muted"><s>${text}</s> not done</span>`;
+    return l.workStatus === "REQUESTED" ? `<span class="muted">${text} · not billed yet</span>` : text;
+  };
 
   main.innerHTML = `
     ${clinic ? `<p><a href="#/orgs">← Organizations</a></p>` : ""}
@@ -28,7 +36,7 @@ export async function billView(main, { id: orgId }) {
 
     <div class="stats">
       <div class="stat"><div class="num">${b.animalCount}</div><div class="label">Animals</div></div>
-      <div class="stat"><div class="num">${money(b.totalCents)}</div><div class="label">Total</div></div>
+      <div class="stat"><div class="num">${money(b.totalCents)}</div><div class="label">Billed so far${b.pendingCount ? `<br>Estimate ${money(b.estimatedTotalCents)} when all work is done` : ""}</div></div>
       <div class="stat"><div class="num">${money(b.paidCents)}</div><div class="label">Paid</div></div>
       <div class="stat"><div class="num">${money(b.balanceCents)}</div><div class="label">Balance · ${payBadge(b.paymentStatus)}</div></div>
     </div>
@@ -38,9 +46,16 @@ export async function billView(main, { id: orgId }) {
         : b.readyToPay ? `<div class="spread"><div><strong>All animals are done.</strong> ${clinic ? "Ready to take payment." : "You can pay the balance now."}</div>
             ${clinic ? `<button class="btn primary big" id="record">Record payment</button>` : `<button class="btn primary big" id="pay">Pay ${money(b.balanceCents)} online</button>`}</div>`
         : b.animalCount === 0 ? `<p class="muted" style="margin:0">No animals registered for this event.</p>`
-        : `<div class="spread"><span class="muted">Payment opens once every animal has finished surgery (${b.animals.filter((a) => ["COMPLETED", "READY_FOR_PICKUP", "PICKED_UP"].includes(a.status)).length} of ${b.animalCount} done).</span>
-            ${clinic && b.balanceCents > 0 ? `<button class="btn" id="record">Record payment anyway</button>` : ""}</div>`}
+        : `<div class="spread"><span class="muted">${!b.allAnimalsDone
+              ? `Payment opens once every animal has finished surgery (${b.animals.filter(isDone).length} of ${b.animalCount} done)${b.pendingCount ? " and the work is signed off" : ""}.`
+              : b.pendingCount ? (clinic ? `${b.pendingCount} item${b.pendingCount === 1 ? "" : "s"} still to sign off. The bill isn't final until each one is marked done or not done.`
+                : "The clinic is finalizing your bill. Payment opens as soon as they're done.")
+              : "Nothing to pay."}</span>
+            ${clinic && estBalance > 0 ? `<button class="btn" id="record">Record payment anyway</button>` : ""}</div>`}
     </div>
+
+    ${clinic && waiting.length ? `<div class="notice warn"><strong>Finished, but not signed off:</strong>
+      ${waiting.map((a) => `<a href="#/animal/${a.animalId}">${esc(a.name)} (${a.pendingCount})</a>`).join(", ")}</div>` : ""}
 
     <div class="card">
       <div class="spread"><h2>Price breakdown</h2>${isAdmin() ? `<button class="btn small" id="group-charge">+ Group discount or charge</button>` : ""}</div>
@@ -49,10 +64,10 @@ export async function billView(main, { id: orgId }) {
         ${b.animals.map((a) => `<tr class="click" data-href="#/animal/${a.animalId}">
           <td><span class="voucher">${esc(a.voucher)}</span><br><strong>${esc(a.name)}</strong></td>
           <td class="hide-sm">${statusBadge(a.status)}</td>
-          <td class="small">${a.lines.map((l) => `${esc(l.description)} ${money(l.amountCents)}`).join("<br>") || '<span class="muted">Not priced yet</span>'}</td>
+          <td class="small">${a.lines.map(workLine).join("<br>") || '<span class="muted">Not priced yet</span>'}</td>
           <td class="num"><strong>${money(a.subtotalCents)}</strong></td></tr>`).join("")}
         ${b.groupLines.map((l) => `<tr><td colspan="2" class="hide-sm"></td><td>${esc(l.description)}</td><td class="num">${money(l.amountCents)}</td></tr>`).join("")}
-        <tr><td colspan="3"><strong>Total</strong></td><td class="num"><strong>${money(b.totalCents)}</strong></td></tr>
+        <tr><td colspan="3"><strong>Billed so far</strong></td><td class="num"><strong>${money(b.totalCents)}</strong></td></tr>
       </table></div>` : `<p class="muted">Nothing yet.</p>`}
       ${isAdmin() ? `<p class="muted small">To change one animal's price, open the animal.</p>` : ""}
     </div>
@@ -102,7 +117,8 @@ export async function billView(main, { id: orgId }) {
     const d = await modal({
       title: "Record a payment",
       body: `<div class="stack">${field("How did they pay?", `<select name="method"><option value="CASH">Cash</option><option value="CHECK">Check</option><option value="CARD_PRESENT">Card (in person)</option></select>`)}
-        ${field("Amount ($)", `<input name="amountCents" data-type="cents" required inputmode="decimal" value="${(Math.max(b.balanceCents, 0) / 100).toFixed(2)}">`)}
+        ${field("Amount ($)", `<input name="amountCents" data-type="cents" required inputmode="decimal" value="${(Math.max(b.pendingCount ? estBalance : b.balanceCents, 0) / 100).toFixed(2)}">`,
+          b.pendingCount ? "This is the estimate: some work isn't signed off yet." : "")}
         ${field("Check # or receipt # (optional)", `<input name="reference">`)}</div>`,
       submit: "Record payment",
     });

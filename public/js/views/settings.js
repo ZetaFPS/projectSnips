@@ -32,14 +32,21 @@ const eventForm = (e = {}) => `<div class="stack">
     ${field("Status", `<select name="status">${[["UPCOMING", "Upcoming: shelters can register"], ["ACTIVE", "Active: event day"], ["CLOSED", "Closed: no more registrations"]]
       .map(([k, l]) => `<option value="${k}" ${k === (e.status ?? "UPCOMING") ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
   </div>
+  <div class="grid grid-2">
+    ${field("Most cats you can take", `<input name="maxCats" data-type="number" data-empty="null" type="number" min="0" step="1" value="${e.maxCats ?? ""}" placeholder="No limit">`)}
+    ${field("Most dogs you can take", `<input name="maxDogs" data-type="number" data-empty="null" type="number" min="0" step="1" value="${e.maxDogs ?? ""}" placeholder="No limit">`)}
+  </div>
+  <p class="muted small" style="margin:4px 0 0">Shelters can't register past these numbers. Leave blank for no limit, or enter 0 to take none. Clinic staff can still add extra animals.</p>
   ${field("Location", `<input name="location" data-empty="null" value="${esc(e.location ?? "")}" placeholder="Lebanon Vet Hospital">`)}</div>`;
 
 async function eventsTab(el, admin) {
   await loadEvents();
   el.innerHTML = `<div class="card">
     <div class="spread"><h2>Events</h2>${admin ? `<button class="btn primary" id="new-event">+ New event</button>` : ""}</div>
-    ${state.events.length ? `<div class="table-wrap"><table><tr><th>Event</th><th>Date</th><th>Status</th><th></th></tr>
+    ${state.events.length ? `<div class="table-wrap"><table><tr><th>Event</th><th>Date</th><th>Registered</th><th>Status</th><th></th></tr>
       ${state.events.map((e) => `<tr><td><strong>${esc(e.name)}</strong><div class="muted small">${esc(e.location ?? "")}</div></td><td>${fmtDate(e.date)}</td>
+        <td class="small">${[["cat", e.catCount, e.maxCats], ["dog", e.dogCount, e.maxDogs]].map(([w, n, max]) =>
+          `${n}${max != null ? ` of ${max}` : ""} ${w}s${max != null && n >= max ? ' <span class="badge pay-PENDING">full</span>' : ""}`).join("<br>")}</td>
         <td><span class="badge ${e.status === "ACTIVE" ? "st-READY_FOR_PICKUP" : e.status === "UPCOMING" ? "st-CHECKED_IN" : ""}">${e.status.toLowerCase()}</span></td>
         <td class="num">${admin ? `<button class="btn small" data-edit="${e.id}">Edit</button>` : ""}</td></tr>`).join("")}</table></div>`
       : `<p class="muted">No events yet.</p>`}
@@ -82,7 +89,8 @@ async function pricesTab(el) {
     <div class="card">
     <div class="spread"><h2>Price list</h2><button class="btn primary" id="new-rule">+ Add price</button></div>
     <p class="muted small">Spay/neuter prices are added to each animal automatically when it's registered, based on species and sex
-      (codes like CAT_SPAY). Changes apply to animals registered afterward. To change an animal that's already registered, open it.</p>
+      (codes like CAT_SPAY). Changes apply to animals registered afterward. To change an animal that's already registered, open it.
+      Anything else marked "in use" here, including vaccines you add, can be added to an animal at drop-off under "Work done".</p>
     <div class="table-wrap"><table><tr><th>Item</th><th class="hide-sm">Code</th><th class="num">Price</th><th></th></tr>
       ${rules.map((r) => `<tr><td><strong>${esc(r.description)}</strong>${r.active ? "" : ' <span class="muted small">(off)</span>'}
           <div class="muted small">${[r.species && SPECIES[r.species], r.sex && SEX[r.sex]].filter(Boolean).join(" · ")}</div></td>

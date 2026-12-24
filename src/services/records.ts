@@ -10,6 +10,13 @@ const sexLabel = (a: Animal) => {
     : base;
 };
 
+const PARASITES: Record<string, string> = { HEARTWORM: "heartworm", LYME: "Lyme", EHRLICHIA: "Ehrlichia", ANAPLASMA: "Anaplasma" };
+/** "Negative" or "Positive: heartworm, Lyme". */
+export const heartwormText = (a: Pick<Animal, "heartwormResult" | "heartwormPositiveFor">) =>
+  a.heartwormResult === "POSITIVE" ? `Positive: ${a.heartwormPositiveFor.map((p) => PARASITES[p] ?? p).join(", ")}`
+  : a.heartwormResult === "NEGATIVE" ? "Negative"
+  : "";
+
 /**
  * One animal as an ordered list of clearly labeled fields, in roughly the order
  * Cornerstone's client/patient screens ask for them. Drives the copy-field UI,
@@ -57,6 +64,7 @@ export function cornerstoneFields(a: FullAnimal): { key: string; label: string; 
     f("rabiesTag", "Rabies Tag #", rabies?.rabiesTagNumber),
     f("vaccinesRequested", "Vaccines requested", a.requestedVaccines.join(", ")),
     f("services", "Additional services", a.requestedServices.join(", ")),
+    f("heartworm", "Heartworm SNAP result", heartwormText(a)),
     f("notes", "Intake Notes", a.notes),
   ];
 }

@@ -48,8 +48,16 @@ describe("CT voucher credits", () => {
     catId = r.body[0].id;
     const [line] = await creditLines(catId);
     expect(line).toMatchObject({ amountCents: -8000, kind: "DISCOUNT", description: "CT voucher #CT-90001 credit" });
-    const bill = (await whiskers.get(`/api/billing/${r.body[0].organizationId}/${eventId}`)).body;
-    expect(bill.animals.find((a: { animalId: string }) => a.animalId === catId).subtotalCents).toBe(16000 - 8000);
+    const quote = async () => (await whiskers.get(`/api/billing/${r.body[0].organizationId}/${eventId}`)).body
+      .animals.find((a: { animalId: string }) => a.animalId === catId);
+    expect(await quote()).toMatchObject({ subtotalCents: 0, estimatedCents: 16000 - 8000 });
+    // Signing off the surgery bills it and applies the credit; undoing it takes both back off.
+    const surgery = await prisma.charge.findFirstOrThrow({ where: { animalId: catId, priceRuleCode: "CAT_SPAY" } });
+    const set = (status: string) => staff.post(`/api/animals/${catId}/work/status`, { chargeIds: [surgery.id], status });
+    await set("DONE");
+    expect((await quote()).subtotalCents).toBe(16000 - 8000);
+    await set("REQUESTED");
+    expect((await quote()).subtotalCents).toBe(0);
   });
 
   it("follows edits: corrected number keeps the amount, removing the voucher removes the credit", async () => {

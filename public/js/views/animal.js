@@ -1,7 +1,7 @@
 // One animal: status, details, vaccines, documents, charges, notes, drugs, Cornerstone.
 import { api, del, download, patch, post, send } from "../api.js";
 import {
-  $, $$, act, ALTER, confirmBox, copyText, esc, field, fmtDate, fmtDateTime, intakeChoices, isoDay, modal, money, orgTag,
+  $, $$, act, ALTER, confirmBox, copyText, esc, field, fmtDate, fmtDateTime, heartwormText, intakeChoices, isoDay, modal, money, orgTag, PARASITES,
   readChoices, readForm, seg, serviceLabel, SEX, SPECIES, STATUSES, statusBadge, statusLabel, toast, vaccineLabel,
 } from "../ui.js";
 import { isAdmin, isClinic } from "../state.js";
@@ -11,8 +11,8 @@ const DOC_KINDS = { RABIES_CERT_UPLOAD: "Rabies certificate", VACCINE_RECORD: "O
 const CHARGE_KINDS = { VACCINE: "Vaccine", PROCEDURE: "Procedure", MEDICATION: "Medication", ADJUSTMENT: "Adjustment (+/−)", DISCOUNT: "Discount" };
 
 const num = (v) => (v === null || v === undefined ? "" : esc(v));
-const surgicalForm = (r, saved) => `
-  <form id="surgical" class="stack">
+const surgicalForm = (r, saved, id) => `
+  <form id="surgical" class="stack" data-animal="${esc(id)}">
     <p class="muted small" style="margin:0">${saved ? `Last saved ${fmtDateTime(r.updatedAt)}.` : "Not saved yet. Pre-filled from registration; change anything that's different."}</p>
     <div class="grid grid-3">
       ${field("Surgery date", `<input name="surgeryDate" type="date" data-empty="null" value="${isoDay(r.surgeryDate)}">`)}
@@ -27,7 +27,7 @@ const surgicalForm = (r, saved) => `
     ${field("Notes: anesthesia", `<textarea name="anesthesiaNotes" data-empty="null" rows="2">${esc(r.anesthesiaNotes ?? "")}</textarea>`)}
     ${field("Notes: procedure", `<textarea name="procedureNotes" data-empty="null" rows="2">${esc(r.procedureNotes ?? "")}</textarea>`)}
     ${field("Other post-op", `<input name="otherPostOp" data-empty="null" value="${esc(r.otherPostOp ?? "")}">`)}
-    ${field("Vaccines given", `<input name="vaccinesGiven" data-empty="null" value="${esc(r.vaccinesGiven ?? "")}">`)}
+    ${field("Vaccines given", `<input name="vaccinesGiven" data-empty="null" value="${esc(r.vaccinesGiven ?? "")}">`, 'What prints on this record. To add and bill another vaccine, test or tattoo, use "Work done" above.')}
     <div class="row">
       <label class="check"><input type="checkbox" name="tattoo" ${r.tattoo ? "checked" : ""}> Tattoo</label>
       <label class="check"><input type="checkbox" name="earTip" ${r.earTip ? "checked" : ""}> Ear tip</label>
@@ -46,6 +46,59 @@ const surgicalForm = (r, saved) => `
       <button type="button" class="btn" data-print-surgical>Download PDF</button></div>
   </form>`;
 
+/** Work the clinic does on one animal. Signing a line off is what puts it on the bill. */
+const workCard = (a, work, extras) => {
+  const pending = work.filter((c) => c.workStatus === "REQUESTED").length;
+  return `<div class="card">
+    <div class="spread"><h2>Work done</h2>${pending > 1 ? `<button class="btn small primary" id="work-all">Mark all done</button>` : ""}</div>
+    <p class="muted small" style="margin-top:0">Mark each item once it's done. That signs it off under your name and adds it to the bill.</p>
+    ${work.map((c) => {
+      const hw = c.priceRuleCode === "HEARTWORM_SNAP";
+      return `<div class="work-row ${c.workStatus}">
+        <div class="grow"><strong>${esc(c.description)}</strong> <span class="muted small">${money(c.amountCents)}</span>
+          ${hw && a.heartwormResult ? `<div class="small"><strong>Result: ${esc(heartwormText(a))}</strong></div>` : ""}
+          <div class="muted small">${c.workStatus === "REQUESTED" ? "Requested, not billed yet"
+            : `${c.workStatus === "DONE" ? "✓ Done" : "Not done, not billed"}${c.workByName ? ` · ${esc(c.workByName)} · ${fmtDateTime(c.workAt)}` : ""}`}</div></div>
+        <div class="row">${c.workStatus === "REQUESTED"
+          ? `<button class="btn small primary" data-work="${c.id}" data-to="DONE">Done</button><button class="btn small" data-work="${c.id}" data-to="NOT_DONE">Not done</button>`
+          : `${hw && c.workStatus === "DONE" ? `<button class="btn small" id="hw-result">${a.heartwormResult ? "Change result" : "Enter result"}</button>` : ""}<button class="btn small" data-work="${c.id}" data-to="REQUESTED">Undo</button>`}</div>
+      </div>`;
+    }).join("") || `<p class="muted">Nothing requested yet.${a.sex === "UNKNOWN" ? " Set the animal's sex under Details to add the spay/neuter." : ""}</p>`}
+    ${extras.length ? `<form id="work-add" class="row" style="margin-top:12px">
+      <select name="code" required style="flex:1;min-width:200px" aria-label="Vaccine, test or service to add"><option value="">Asked for something else at drop-off? Choose it here…</option>
+        ${extras.map((r) => `<option value="${esc(r.code)}">${esc(r.description)} · ${money(r.amountCents)}</option>`).join("")}</select>
+      <button class="btn">+ Add</button></form>` : ""}
+  </div>`;
+};
+
+/** Fills "Next due" from date given + years, until someone types their own date. */
+function autoDue(dlg) {
+  const given = $('[name="dateAdministered"]', dlg), years = $('[name="durationYears"]', dlg), due = $('[name="nextDueDate"]', dlg);
+  const fill = () => {
+    if (!given.value || !years.value) return;
+    const d = new Date(`${given.value}T00:00:00Z`);
+    d.setUTCFullYear(d.getUTCFullYear() + Number(years.value));
+    due.value = d.toISOString().slice(0, 10);
+  };
+  years.addEventListener("change", fill);
+  given.addEventListener("change", fill);
+  if (!due.value) fill();
+}
+const yearsSelect = (value) => `<select name="durationYears" data-type="number" data-empty="null">
+  ${[["", "—"], [1, "1 year"], [3, "3 years"]].map(([v, l]) => `<option value="${v}" ${String(v) === String(value ?? "") ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+
+/** Refreshing the page must not wipe a surgical record someone is still typing. */
+const formValues = (f) => [...f.elements].filter((el) => el.name).map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]);
+function restoreForm(f, values) {
+  for (const [name, v] of values) {
+    const el = f.elements[name];
+    if (el.type === "checkbox") el.checked = v;
+    else el.value = v;
+    if (el.type === "hidden") $$("button", el.previousElementSibling).forEach((b) => b.classList.toggle("on", b.dataset.value === v));
+  }
+  f.dataset.dirty = "1";
+}
+
 export async function animalView(main, { id }) {
   const a = await api(`/api/animals/${id}`);
   const clinic = isClinic();
@@ -54,6 +107,13 @@ export async function animalView(main, { id }) {
   const surgical = clinic ? await api(`/api/animals/${id}/surgical-report`) : a.surgicalReport ? { saved: true, report: a.surgicalReport } : null;
   const tags = (list, label) => (list.length ? list.map((x) => `<span class="tagline">${esc(label(x))}</span>`).join("") : "—");
   const voided = Boolean(a.voidedAt);
+  const work = a.charges.filter((c) => a.workIds.includes(c.id));
+  const extras = clinic && !voided
+    ? (await api("/api/price-rules")).filter((r) => r.active && !/^CT_VOUCHER_|^(CAT|DOG)_(SPAY|NEUTER)$/.test(r.code) && !a.charges.some((c) => c.priceRuleCode === r.code)
+        && (!r.species || r.species === a.species) && (!r.sex || r.sex === a.sex))
+    : [];
+  const open = $("#surgical", main); // read last, right before the page is replaced
+  const unsaved = open?.dataset.animal === id && open.dataset.dirty ? formValues(open) : null;
 
   main.innerHTML = `
     <p><a href="${clinic ? "#/animals" : "#/"}">← Back</a></p>
@@ -85,6 +145,7 @@ export async function animalView(main, { id }) {
           ${a.species === "CAT" ? `<dt>Feral</dt><dd>${a.feral ? "Yes (ear tip, no charge)" : "No"}</dd>` : ""}
           <dt>Vaccines</dt><dd>${tags(a.requestedVaccines, vaccineLabel)}</dd>
           <dt>Services</dt><dd>${tags(a.requestedServices, serviceLabel)}</dd>
+          ${a.heartwormResult ? `<dt>Heartworm test</dt><dd>${esc(heartwormText(a))}</dd>` : ""}
           <dt>CT voucher #</dt><dd>${esc(a.ctVoucherNumber ?? "—")}${clinic && !voided ? ` <button class="linkbtn small" id="edit-ct">${a.ctVoucherNumber ? "change" : "add"}</button>` : ""}</dd>
           ${clinic ? `<dt>Cornerstone ID</dt><dd>${esc(a.cornerstonePatientId ?? "—")}</dd>
             <dt>Markings</dt><dd>${esc(a.markings ?? "—")}</dd><dt>Birthday</dt><dd>${fmtDate(a.birthDate) || "—"}</dd>` : ""}
@@ -94,14 +155,18 @@ export async function animalView(main, { id }) {
       </div>
 
       <div class="card">
-        <div class="spread"><h2>Cost</h2><strong>${money(a.subtotalCents)}</strong></div>
+        <div class="spread"><h2>Cost</h2><div style="text-align:right"><strong>${money(a.subtotalCents)}</strong>
+          ${a.pendingCount ? `<div class="muted small">${money(a.estimatedCents)} estimated when all work is done</div>` : ""}</div></div>
         ${a.charges.length ? a.charges.map((c) => `<div class="spread" style="padding:6px 0;border-bottom:1px solid var(--line)">
-            <span>${esc(c.description)}</span>
+            <span class="${c.workStatus === "REQUESTED" || c.workStatus === "NOT_DONE" ? "muted" : ""}">${c.workStatus === "NOT_DONE" ? `<s>${esc(c.description)}</s>` : esc(c.description)}
+              ${c.workStatus === "REQUESTED" ? '<span class="small">· not billed yet</span>' : c.workStatus === "NOT_DONE" ? '<span class="small">· not done</span>' : ""}</span>
             <span class="row">${money(c.amountCents)}${isAdmin() ? ` <button class="btn small" data-charge-edit="${c.id}">Edit</button>` : ""}</span></div>`).join("")
           : `<p class="muted">No charges yet.</p>`}
         ${isAdmin() && !voided ? `<button class="btn small" id="add-charge" style="margin-top:10px">+ Add charge or discount</button>` : ""}
       </div>
     </div>
+
+    ${clinic && !voided ? workCard(a, work, extras) : ""}
 
     <div class="card">
       <h2>Paperwork</h2>
@@ -115,13 +180,14 @@ export async function animalView(main, { id }) {
         : surgical?.saved ? "Download the rabies certificate and surgical record for your files." : "The surgical record will be available here after surgery."}</p>
     </div>
 
-    ${clinic && !voided ? `<div class="card"><h2>Surgical record</h2>${surgicalForm(surgical.report, surgical.saved)}</div>` : ""}
+    ${clinic && !voided ? `<div class="card"><h2>Surgical record</h2>${surgicalForm(surgical.report, surgical.saved, id)}</div>` : ""}
 
     <div class="card">
       <div class="spread"><h2>Vaccinations</h2>${!voided ? `<button class="btn small" id="add-vax">+ Add ${clinic ? "vaccination" : "previous vaccination"}</button>` : ""}</div>
-      ${a.vaccinations.length ? `<div class="table-wrap"><table><tr><th>Vaccine</th><th>Given</th><th class="hide-sm">Lot</th><th class="hide-sm">Next due</th><th></th></tr>
+      ${a.vaccinations.length ? `<div class="table-wrap"><table><tr><th>Vaccine</th><th>Given</th><th class="hide-sm">Lot</th><th>Next due</th><th></th></tr>
         ${a.vaccinations.map((v) => `<tr><td><strong>${VACCINES[v.type]}</strong><div class="muted small">${v.source === "PRIOR_RECORD" ? "Previous record" : "Given here"}</div></td>
-          <td>${fmtDate(v.dateAdministered)}</td><td class="hide-sm">${esc(v.lotNumber ?? "—")}</td><td class="hide-sm">${fmtDate(v.nextDueDate) || "—"}</td>
+          <td>${fmtDate(v.dateAdministered)}</td><td class="hide-sm">${esc(v.lotNumber ?? "—")}</td><td>${fmtDate(v.nextDueDate) || "—"}${v.durationYears ? `<div class="muted small">${v.durationYears}-year</div>` : ""}
+            ${clinic && !voided ? `<button class="linkbtn small" data-due="${v.id}">${v.nextDueDate ? "change" : "add"}</button>` : ""}</td>
           <td class="num">${v.type === "RABIES" ? `<button class="btn small" data-cert="${v.id}">Certificate PDF</button>` : ""}
             ${clinic && v.type === "RABIES" ? `<button class="btn small" data-cert-save="${v.id}">Save to records</button>` : ""}</td></tr>`).join("")}
         </table></div>` : `<p class="muted">None recorded.</p>`}
@@ -172,6 +238,63 @@ export async function animalView(main, { id }) {
     ${!voided && (clinic || a.status === "REGISTERED") ? `<p><button class="btn danger" id="void">Withdraw this registration</button></p>` : ""}`;
 
   const reload = () => animalView(main, { id });
+  const form = $("#surgical", main);
+  if (form) {
+    if (unsaved) restoreForm(form, unsaved);
+    const dirty = () => (form.dataset.dirty = "1");
+    form.addEventListener("input", dirty);
+    form.addEventListener("change", dirty);
+  }
+
+  // Work sign-off. Rabies and heartworm ask for their details first.
+  const setWork = async (chargeIds, status) => { await post(`/api/animals/${id}/work/status`, { chargeIds, status }); await reload(); };
+  const hasRabies = a.vaccinations.some((v) => v.type === "RABIES" && v.source === "ADMINISTERED_HERE");
+  const needsDetails = (c) => (c.priceRuleCode === "RABIES_VACCINE" && !hasRabies) || (c.priceRuleCode === "HEARTWORM_SNAP" && !a.heartwormResult);
+  const heartwormDialog = async (charge) => {
+    const d = await modal({
+      title: "Heartworm SNAP test",
+      body: `<div class="stack">
+        ${field("Result", `<select name="result" required><option value="">Choose…</option>
+          ${charge.workStatus === "REQUESTED" ? '<option value="PENDING">Test done, result not ready yet</option>' : ""}
+          <option value="NEGATIVE" ${a.heartwormResult === "NEGATIVE" ? "selected" : ""}>Negative for everything</option>
+          <option value="POSITIVE" ${a.heartwormResult === "POSITIVE" ? "selected" : ""}>Positive</option></select>`)}
+        <div data-parasites><strong class="small">Positive for</strong>
+          ${Object.entries(PARASITES).map(([k, l]) => `<label class="check" style="padding:6px 0"><input type="checkbox" name="${k}" ${a.heartwormPositiveFor.includes(k) ? "checked" : ""}> ${l}</label>`).join("")}</div></div>`,
+      onMount: (dlg) => {
+        const sel = $('[name="result"]', dlg), boxes = $$("[data-parasites] input", dlg);
+        const sync = () => {
+          $("[data-parasites]", dlg).classList.toggle("hidden", sel.value !== "POSITIVE");
+          boxes[0].setCustomValidity(sel.value === "POSITIVE" && !boxes.some((b) => b.checked) ? "Choose at least one" : "");
+        };
+        dlg.addEventListener("change", sync);
+        sync();
+      },
+    });
+    if (!d) return;
+    act(null, async () => {
+      if (d.result === "PENDING") return setWork([charge.id], "DONE");
+      await api(`/api/animals/${id}/heartworm-result`, { method: "PUT", body: { result: d.result, positiveFor: Object.keys(PARASITES).filter((k) => d[k]) } });
+      await reload();
+    }, d.result === "PENDING" ? "Signed off. Enter the result when it's ready." : "Result saved");
+  };
+  $$("[data-work]", main).forEach((b) => (b.onclick = () => {
+    const c = work.find((x) => x.id === b.dataset.work);
+    if (b.dataset.to === "DONE" && needsDetails(c)) return c.priceRuleCode === "HEARTWORM_SNAP" ? heartwormDialog(c) : rabiesDialog();
+    act(b, () => setWork([c.id], b.dataset.to), { DONE: "Signed off and billed", NOT_DONE: "Marked not done", REQUESTED: "Sign-off undone" }[b.dataset.to]);
+  }));
+  $("#work-all", main)?.addEventListener("click", (e) => {
+    const todo = work.filter((c) => c.workStatus === "REQUESTED");
+    const simple = todo.filter((c) => !needsDetails(c));
+    const left = todo.filter(needsDetails).map((c) => (c.priceRuleCode === "HEARTWORM_SNAP" ? "heartworm result" : "rabies vaccine details"));
+    if (!simple.length) { toast(`Still needed: ${left.join(" and ")}. Tap Done on each.`); return; }
+    act(e.currentTarget, () => setWork(simple.map((c) => c.id), "DONE"), left.length ? `Signed off. Still needed: ${left.join(" and ")}.` : "All signed off and billed");
+  });
+  $("#hw-result", main)?.addEventListener("click", () => heartwormDialog(work.find((c) => c.priceRuleCode === "HEARTWORM_SNAP")));
+  $("#work-add", main)?.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const code = e.target.elements.code.value;
+    act(e.submitter, async () => { await post(`/api/animals/${id}/work`, { code }); await reload(); }, "Added. Mark it done once it's done.");
+  });
 
   // Status
   $$("[data-status]", main).forEach((b) => (b.onclick = () =>
@@ -224,16 +347,40 @@ export async function animalView(main, { id }) {
   // Paperwork
   $$("[data-print-rabies]", main).forEach((b) => (b.onclick = () => act(b, () => download(`/api/animals/${id}/rabies-certificate.pdf`))));
   $$("[data-print-surgical]", main).forEach((b) => (b.onclick = () => act(b, () => download(`/api/animals/${id}/surgical-report.pdf`))));
-  $("#quick-rabies", main)?.addEventListener("click", async () => {
+  const rabiesDialog = async () => {
+    const def = await act(null, () => api("/api/settings/rabies-defaults"));
+    if (!def) return;
     const d = await modal({
       title: "Record rabies vaccine",
       body: `<p class="muted small">Uses the clinic's saved rabies vaccine details (producer, brand, lot, doctor). Admins change those under Settings → Rabies vaccine.</p>
         <div class="grid grid-2">${field("Tag number", `<input name="rabiesTagNumber" placeholder="e.g. LVH 2201">`)}
-        ${field("Date given", `<input name="dateAdministered" type="date" value="${isoDay(a.event.date)}">`)}</div>`,
-      submit: "Record",
+        ${field("Date given", `<input name="dateAdministered" type="date" required value="${isoDay(a.event.date)}">`)}
+        ${field("Good for", yearsSelect(def.durationYears))}
+        ${field("Next due", `<input name="nextDueDate" type="date" required>`, "Fills in from the date and years. You can change it.")}
+        ${field("Brand", `<input name="productName" value="${esc(def.brand)}">`, "Check this matches a 1-year or 3-year vaccine.")}
+        ${field("Lot number", `<input name="lotNumber" value="${esc(def.lotNumber)}">`)}
+        ${field("Lot expiration", `<input name="lotExpiration" type="date" data-empty="null" value="${esc(def.lotExpiration ?? "")}">`)}</div>`,
+      submit: "Record and sign off",
+      onMount: autoDue,
     });
-    if (d) act(null, async () => { await post(`/api/animals/${id}/rabies-vaccination`, d); await reload(); }, "Rabies vaccine recorded");
-  });
+    if (d) act(null, async () => {
+      await post(`/api/animals/${id}/rabies-vaccination`, { ...d, durationYears: d.durationYears ?? undefined });
+      await reload();
+    }, "Rabies vaccine recorded and signed off");
+  };
+  $("#quick-rabies", main)?.addEventListener("click", rabiesDialog);
+  $$("[data-due]", main).forEach((b) => (b.onclick = async () => {
+    const v = a.vaccinations.find((x) => x.id === b.dataset.due);
+    const d = await modal({
+      title: `${VACCINES[v.type]}: next due`,
+      body: `<input type="hidden" name="dateAdministered" value="${isoDay(v.dateAdministered)}"><div class="grid grid-2">
+        ${field("Good for", yearsSelect(v.durationYears))}
+        ${field("Next due", `<input name="nextDueDate" type="date" required value="${isoDay(v.nextDueDate)}">`)}</div>
+        <p class="muted small">Given ${fmtDate(v.dateAdministered)}. Prints as the expiration date on the rabies certificate.</p>`,
+      onMount: autoDue,
+    });
+    if (d) act(null, async () => { await patch(`/api/vaccinations/${v.id}`, { durationYears: d.durationYears, nextDueDate: d.nextDueDate }); await reload(); }, "Saved");
+  }));
   $("#edit-ct", main)?.addEventListener("click", async () => {
     const d = await modal({
       title: "CT voucher #",
@@ -245,7 +392,7 @@ export async function animalView(main, { id }) {
     e.preventDefault();
     const body = readForm(e.target);
     if (!body.procedure) body.procedure = null;
-    act(e.submitter, async () => { await api(`/api/animals/${id}/surgical-report`, { method: "PUT", body }); await reload(); }, "Surgical record saved");
+    act(e.submitter, async () => { await api(`/api/animals/${id}/surgical-report`, { method: "PUT", body }); delete e.target.dataset.dirty; await reload(); }, "Surgical record saved");
   });
 
   // Charges (admin)
@@ -285,7 +432,8 @@ export async function animalView(main, { id }) {
         <div class="grid grid-2">
           ${field("Vaccine", `<select name="type">${Object.entries(VACCINES).map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>`)}
           ${field("Date given", `<input name="dateAdministered" type="date" required value="${clinic ? isoDay(a.event.date) : ""}">`)}
-          ${field("Good for (years)", `<select name="durationYears" data-type="number"><option value="">—</option><option value="1">1 year</option><option value="3">3 years</option></select>`)}
+          ${field("Good for (years)", yearsSelect(null))}
+          ${field("Next due", `<input name="nextDueDate" type="date">`, "Fills in from the date and years. You can change it.")}
           ${field("Rabies tag #", `<input name="rabiesTagNumber">`)}
           ${field("Manufacturer", `<input name="manufacturer">`)}
           ${field("Product", `<input name="productName">`)}
@@ -296,6 +444,7 @@ export async function animalView(main, { id }) {
           ${field("Vet license #", `<input name="vetLicenseNumber">`)}
         </div></div>`,
       submit: "Add",
+      onMount: autoDue,
     });
     if (d) act(null, async () => { await post(`/api/animals/${id}/vaccinations`, d); await reload(); }, "Vaccination added");
   });

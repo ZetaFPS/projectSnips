@@ -1,10 +1,10 @@
 // "Add animals": one card per animal, following the SNIPs Surgery Intake Form.
 import { api, post } from "../api.js";
 import {
-  $, $$, act, ECOLLAR_NOTICE, esc, field, fmtDate, HOSPITAL_DISCLOSURES, intakeChoices, money, orgTag, readChoices, readForm,
+  $, $$, act, ECOLLAR_NOTICE, esc, eventLimits, field, fmtDate, HOSPITAL_DISCLOSURES, intakeChoices, money, orgTag, readChoices, readForm,
   seg, SEX, SPECIES, toast,
 } from "../ui.js";
-import { currentEvent, isClinic } from "../state.js";
+import { currentEvent, isClinic, loadEvents } from "../state.js";
 import { noEventCard } from "./shelter.js";
 
 let prices = {}; // price-list code -> cents
@@ -47,6 +47,7 @@ const animalCard = (defaults = {}) => {
 };
 
 export async function addAnimalsView(main) {
+  await loadEvents(); // fresh count of spots left
   const ev = currentEvent();
   if (!ev) { main.innerHTML = noEventCard(); return; }
   if (ev.status === "CLOSED") {
@@ -63,6 +64,8 @@ export async function addAnimalsView(main) {
     ${clinic ? `<div class="card">${field('Organization <span class="req">*</span>', `<select id="org"><option value="">Choose the rescue / shelter…</option>
         ${orgs.map((o) => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select>`)}</div>`
       : `<div class="notice">The SNIPs package includes surgery (spay/neuter) and up to 2 vaccines (Lyme not included). Only the name is required, but more detail saves time at check-in. You can make changes until the clinic checks the animal in.</div>`}
+    ${eventLimits(ev).length ? `<div class="notice ${eventLimits(ev).some((l) => !l.left) ? "warn" : ""}"><strong>Spots left:</strong>
+      ${eventLimits(ev).map((l) => (l.left ? `${l.left} of ${l.max} for ${l.label}s` : `full for ${l.label}s`)).join(" · ")}${clinic ? ". Clinic staff can still go over the limit." : ""}</div>` : ""}
     <div id="cards"></div>
     <button type="button" class="btn big block" id="more">+ Add another animal</button>
 
@@ -141,6 +144,11 @@ export async function addAnimalsView(main) {
     }
     const organizationId = clinic ? $("#org").value : undefined;
     if (clinic && !organizationId) { toast("Choose the organization first.", "error"); $("#org").focus(); return; }
+    const over = !clinic && eventLimits(ev).find((l) => forms.filter((f) => f.elements.species.value === l.label.toUpperCase()).length > l.left);
+    if (over) {
+      toast(over.left ? `Only ${over.left} ${over.label} spot${over.left === 1 ? " is" : "s are"} left for this event.` : `This event is full for ${over.label}s.`, "error");
+      return;
+    }
     const ack = { ecollarInitials: $('[name="ecollarInitials"]').value.trim(), disclosuresName: $('[name="disclosuresName"]').value.trim() };
     if (!clinic && (!ack.ecollarInitials || ack.disclosuresName.length < 2)) {
       $("#ack").scrollIntoView({ behavior: "smooth", block: "center" });

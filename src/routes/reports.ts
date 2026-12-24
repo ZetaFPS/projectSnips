@@ -43,12 +43,15 @@ export async function voucherReport(month: string) {
   }
 
   const rows = withNumber.map((a, i) => {
-    const creditCents = -a.charges.reduce((s, c) => s + c.amountCents, 0);
+    const notDone = a.charges.some((c) => c.workStatus === "NOT_DONE"); // nothing to bill the state for
+    const creditCents = notDone ? 0 : -a.charges.reduce((s, c) => s + c.amountCents, 0);
     const issues: string[] = [];
     if (!a.charges.length) issues.push(procedureCode(a) ? "No credit line" : "Sex/species unknown: credit not applied");
+    else if (notDone) issues.push("Surgery marked not done: no credit");
     else if (creditCents === 0) issues.push("Credit is $0: set the amount in Settings > Prices");
     if ((usedCount.get(numbers[i]!) ?? 0) > 1) issues.push("Voucher # used more than once");
     if (!DONE_STATUSES.includes(a.status)) issues.push("Surgery not completed yet");
+    else if (a.charges.some((c) => c.workStatus === "REQUESTED")) issues.push("Surgery not signed off yet");
     return {
       animalId: a.id,
       eventDate: a.event.date,

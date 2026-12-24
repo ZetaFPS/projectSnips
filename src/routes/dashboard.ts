@@ -38,6 +38,7 @@ export default async function dashboardRoutes(app: FastifyInstance) {
         paidCents: b.paidCents,
         balanceCents: b.balanceCents,
         paymentStatus: b.paymentStatus,
+        pendingCount: b.pendingCount,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
     return {

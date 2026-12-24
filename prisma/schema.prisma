@@ -102,6 +102,8 @@ model Event {
   date      DateTime    @db.Date
   location  String?
   status    EventStatus @default(UPCOMING)
+  maxCats   Int? // most cats the hospital can take; null = no limit
+  maxDogs   Int?
   createdAt DateTime    @default(now())
 
   animals  Animal[]
@@ -144,6 +146,13 @@ enum ChargeKind {
   DISCOUNT // negative
 }
 
+// Sign-off for price-list work. Only DONE work is billed.
+enum WorkStatus {
+  REQUESTED // asked for at registration or drop-off: an estimate, not billed yet
+  DONE // signed off by the clinic: on the bill
+  NOT_DONE // the clinic decided not to do it: never billed
+}
+
 // A line on an organization's bill. animalId null = group-level line.
 model Charge {
   id             String       @id @default(cuid())
@@ -157,6 +166,10 @@ model Charge {
   description    String
   amountCents    Int
   priceRuleCode  String?
+  workStatus     WorkStatus? // null = a line an admin typed in, always billed
+  workById       String? // who last signed off (or declined) the work, and when
+  workByName     String?
+  workAt         DateTime?
   createdById    String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -218,6 +231,11 @@ model Animal {
   disclosuresAckName   String? // "I acknowledge that I have read the Hospital Disclosures" (typed signature)
   disclosuresAckAt     DateTime?
   cornerstonePatientId String? // Patient ID in Cornerstone
+
+  // Heartworm SNAP test (dogs)
+  heartwormResult      String? // NEGATIVE or POSITIVE
+  heartwormPositiveFor String[]  @default([]) // HEARTWORM, LYME, EHRLICHIA, ANAPLASMA
+  heartwormResultAt    DateTime?
 
   status      AnimalStatus @default(REGISTERED)
   alterStatus AlterStatus  @default(INTACT)

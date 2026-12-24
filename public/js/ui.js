@@ -91,6 +91,16 @@ export const readChoices = (root) => ({
   requestedVaccines: $$('input[name="vax"]:checked', root).map((x) => x.value),
   requestedServices: $$('input[name="svc"]:checked', root).map((x) => x.value),
 });
+/** What the heartworm SNAP test checks for. */
+export const PARASITES = { HEARTWORM: "Heartworm", LYME: "Lyme", EHRLICHIA: "Ehrlichia", ANAPLASMA: "Anaplasma" };
+export const heartwormText = (a) =>
+  a.heartwormResult === "POSITIVE" ? `Positive: ${a.heartwormPositiveFor.map((p) => PARASITES[p] ?? p).join(", ")}` : a.heartwormResult === "NEGATIVE" ? "Negative" : "";
+
+/** [{ label, count, max, left }] for each species the event limits. */
+export const eventLimits = (e) => [["cat", e.catCount, e.maxCats], ["dog", e.dogCount, e.maxDogs]]
+  .filter(([, , max]) => max != null)
+  .map(([label, count, max]) => ({ label, count, max, left: Math.max(0, max - count) }));
+
 export const SPECIES = { CAT: "Cat", DOG: "Dog", OTHER: "Other" };
 export const ALTER = {
   INTACT: "Not yet altered", SPAYED: "Spayed", NEUTERED: "Neutered", ALREADY_ALTERED: "Already altered (arrived fixed)", NOT_PERFORMED: "Not performed (see notes)",

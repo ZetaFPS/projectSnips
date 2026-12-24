@@ -1,14 +1,15 @@
 import type { FastifyInstance } from "fastify";
 import type { AnimalStatus, Prisma } from "@prisma/client";
 import { z } from "zod";
-import { prisma } from "../db.js";
+import { prisma, type Tx } from "../db.js";
 import { isClinic, orgScope, requireClinic, requireUser } from "../lib/auth.js";
 import { audit } from "../lib/audit.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { parseVoucher, voucher } from "../lib/format.js";
 import { publish } from "../lib/realtime.js";
 import {
-  ADDITIONAL_SERVICES, addDefaultCharges, MAX_PACKAGE_VACCINES, PACKAGE_VACCINES, syncAutoCharges,
+  ADDITIONAL_SERVICES, addDefaultCharges, addWorkItem, chargeTotals, isProcedureCode, isVoucherCode, MAX_PACKAGE_VACCINES,
+  PACKAGE_VACCINES, setWorkStatus, signOffByCode, syncAutoCharges, workItems,
   type PackageVaccine, type ServiceCode,
 } from "../services/billing.js";
 import { onAnimalReady } from "../services/notify.js";
@@ -87,6 +88,25 @@ const STATUS_TIMESTAMP: Partial<Record<AnimalStatus, "checkedInAt" | "completedA
   PICKED_UP: "pickedUpAt",
 };
 
+/**
+ * Stops shelters from going over the hospital's cat/dog limit for an event. Locks the
+ * event row so two shelters registering at once can't both take the last spot.
+ */
+async function checkCapacity(tx: Tx, eventId: string, incoming: string[]) {
+  await tx.$queryRaw`SELECT "id" FROM "Event" WHERE "id" = ${eventId} FOR UPDATE`;
+  const event = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
+  for (const [species, max, word] of [["CAT", event.maxCats, "cat"], ["DOG", event.maxDogs, "dog"]] as const) {
+    const adding = incoming.filter((s) => s === species).length;
+    if (max === null || !adding) continue;
+    const left = Math.max(0, max - (await tx.animal.count({ where: { eventId, species, voidedAt: null } })));
+    if (adding <= left) continue;
+    throw conflict(
+      left ? `Only ${left} ${word} spot${left === 1 ? " is" : "s are"} left for this event, and you're adding ${adding}.` : `This event is full for ${word}s.`,
+      "EVENT_FULL",
+    );
+  }
+}
+
 export default async function animalRoutes(app: FastifyInstance) {
   // List / search. q matches name (partial) or voucher number.
   app.get("/api/animals", async (req) => {
@@ -153,6 +173,8 @@ export default async function animalRoutes(app: FastifyInstance) {
     if (event.status === "CLOSED") throw conflict("This event is closed for registration");
 
     const created = await prisma.$transaction(async (tx) => {
+      // The clinic may go over its own limit (walk-ins, emergencies).
+      if (!isClinic(u)) await checkCapacity(tx, event.id, animalsIn.map((a) => a.species));
       const out = [];
       for (const a of animalsIn) {
         const animal = await tx.animal.create({ data: { ...a, ...ack, organizationId, eventId: event.id } });
@@ -186,7 +208,7 @@ export default async function animalRoutes(app: FastifyInstance) {
         surgicalReport: true,
       },
     });
-    return { ...withVoucher(a), subtotalCents: a.charges.reduce((s, c) => s + c.amountCents, 0) };
+    return { ...withVoucher(a), ...chargeTotals(a.charges), workIds: workItems(a.charges).map((c) => c.id) };
   });
 
   // Edit. Shelters: only basic fields, and only before check-in. Clinic: everything.
@@ -210,6 +232,7 @@ export default async function animalRoutes(app: FastifyInstance) {
     });
 
     const animal = await prisma.$transaction(async (tx) => {
+      if (!isClinic(u) && species !== before.species) await checkCapacity(tx, before.eventId, [species]);
       const after = await tx.animal.update({ where: { id }, data });
       // Changed species/sex/vaccines/services => update the automatic price-list charges.
       await syncAutoCharges(tx, before, after, u.id);
@@ -244,6 +267,81 @@ export default async function animalRoutes(app: FastifyInstance) {
     if (status === "READY_FOR_PICKUP") {
       await onAnimalReady(animal).catch((e) => req.log.error(e, "ready notification failed"));
     }
+    return withVoucher(animal);
+  });
+
+  // ─── Work list (clinic): signing work off is what puts it on the bill ─────
+  // Add something asked for at drop-off. Any active price-list item works.
+  app.post("/api/animals/:id/work", async (req, reply) => {
+    const u = requireClinic(req);
+    const { id } = parse(idParam, req.params);
+    const { code } = parse(z.object({ code: z.string() }), req.body);
+    const animal = await scopedAnimal(u, id);
+    if (animal.voidedAt) throw conflict("Animal registration was voided");
+    const rule = await prisma.priceRule.findUnique({ where: { code } });
+    if (!rule?.active || isVoucherCode(code) || isProcedureCode(code)) throw badRequest("That isn't an item you can add");
+    if ((rule.species && rule.species !== animal.species) || (rule.sex && rule.sex !== animal.sex)) {
+      throw badRequest(`${rule.description} isn't available for this animal`);
+    }
+    await prisma.$transaction(async (tx) => {
+      // Same lock as sign-off, so a double tap can't add (and bill) the item twice.
+      await tx.$queryRaw`SELECT "id" FROM "Animal" WHERE "id" = ${id} FOR UPDATE`;
+      if (await tx.charge.findFirst({ where: { animalId: id, priceRuleCode: code } })) throw conflict(`${rule.description} is already on this animal's list`);
+      await addWorkItem(tx, animal, code, u.id);
+      await audit(u, "work.add", "Animal", id, null, { code }, tx);
+    });
+    publish({ type: "charge.changed", organizationId: animal.organizationId, eventId: animal.eventId, id });
+    reply.code(201);
+    return { ok: true };
+  });
+
+  app.post("/api/animals/:id/work/status", async (req) => {
+    const u = requireClinic(req);
+    const { id } = parse(idParam, req.params);
+    const { chargeIds, status } = parse(
+      z.object({ chargeIds: z.array(z.string()).min(1).max(100), status: z.enum(["REQUESTED", "DONE", "NOT_DONE"]) }),
+      req.body,
+    );
+    const animal = await scopedAnimal(u, id);
+    if (animal.voidedAt) throw conflict("Animal registration was voided");
+    const before = await prisma.charge.findMany({ where: { id: { in: chargeIds }, animalId: id, workStatus: { not: null } } });
+    if (before.length !== new Set(chargeIds).size) throw notFound("Work item");
+    await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Animal" WHERE "id" = ${id} FOR UPDATE`;
+      await setWorkStatus(tx, animal, chargeIds, status, u);
+      await audit(u, "work.status", "Animal", id, before.map((c) => ({ item: c.description, status: c.workStatus })), { status }, tx);
+    });
+    publish({ type: "charge.changed", organizationId: animal.organizationId, eventId: animal.eventId, id });
+    return { ok: true };
+  });
+
+  // Heartworm SNAP result. Entering one also signs the test off.
+  app.put("/api/animals/:id/heartworm-result", async (req) => {
+    const u = requireClinic(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(
+      z.object({
+        result: z.enum(["NEGATIVE", "POSITIVE"]),
+        positiveFor: z.array(z.enum(["HEARTWORM", "LYME", "EHRLICHIA", "ANAPLASMA"])).default([]),
+      }),
+      req.body,
+    );
+    const before = await scopedAnimal(u, id);
+    if (before.voidedAt) throw conflict("Animal registration was voided");
+    if (before.species !== "DOG") throw badRequest("The heartworm SNAP test is for dogs");
+    const positiveFor = body.result === "POSITIVE" ? [...new Set(body.positiveFor)] : [];
+    if (body.result === "POSITIVE" && !positiveFor.length) throw badRequest("Choose what the test was positive for");
+    const animal = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Animal" WHERE "id" = ${id} FOR UPDATE`;
+      const after = await tx.animal.update({
+        where: { id },
+        data: { heartwormResult: body.result, heartwormPositiveFor: positiveFor, heartwormResultAt: new Date() },
+      });
+      await signOffByCode(tx, after, "HEARTWORM_SNAP", u);
+      await audit(u, "animal.heartwormResult", "Animal", id, before, after, tx);
+      return after;
+    });
+    publish({ type: "animal.updated", organizationId: animal.organizationId, eventId: animal.eventId, id });
     return withVoucher(animal);
   });
 

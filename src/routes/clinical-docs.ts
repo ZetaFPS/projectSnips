@@ -7,6 +7,7 @@ import { audit } from "../lib/audit.js";
 import { notFound } from "../lib/errors.js";
 import { voucher } from "../lib/format.js";
 import { publish } from "../lib/realtime.js";
+import { signOffByCode } from "../services/billing.js";
 import {
   animalInclude, getRabiesDefaults, RABIES_DEFAULTS, rabiesCertificatesPdf, surgicalDefaults, surgicalRecordsPdf,
 } from "../services/documents.js";
@@ -140,7 +141,11 @@ export default async function clinicalDocRoutes(app: FastifyInstance) {
       z.object({
         dateAdministered: dateStr.optional(),
         rabiesTagNumber: optStr,
+        durationYears: z.number().int().min(1).max(3).optional(),
+        nextDueDate: dateStr.optional().nullable(), // default: date given + years
+        productName: optStr,
         lotNumber: optStr,
+        lotExpiration: dateStr.optional().nullable(),
         veterinarianName: optStr,
         vetLicenseNumber: optStr,
       }),
@@ -149,22 +154,32 @@ export default async function clinicalDocRoutes(app: FastifyInstance) {
     const d = await getRabiesDefaults();
     const event = await prisma.event.findUniqueOrThrow({ where: { id: animal.eventId } });
     const given = body.dateAdministered ?? event.date;
-    const due = new Date(given);
-    due.setUTCFullYear(due.getUTCFullYear() + d.durationYears);
-    const v = await prisma.vaccination.create({
-      data: {
-        animalId: id, type: "RABIES", source: "ADMINISTERED_HERE",
-        vaccineName: d.vaccineName, manufacturer: d.producer, productName: d.brand, vaccineKind: d.vaccineKind,
-        route: d.route, durationYears: d.durationYears, dateAdministered: given, nextDueDate: due,
-        lotNumber: body.lotNumber ?? (d.lotNumber || null),
-        lotExpiration: d.lotExpiration ? new Date(d.lotExpiration) : null,
-        rabiesTagNumber: body.rabiesTagNumber ?? null,
-        veterinarianName: body.veterinarianName ?? (d.veterinarianName || null),
-        vetLicenseNumber: body.vetLicenseNumber ?? (d.vetLicenseNumber || null),
-        administeredById: u.id,
-      },
+    const durationYears = body.durationYears ?? d.durationYears;
+    let due = body.nextDueDate;
+    if (!due) {
+      due = new Date(given);
+      due.setUTCFullYear(due.getUTCFullYear() + durationYears);
+    }
+    const v = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Animal" WHERE "id" = ${id} FOR UPDATE`;
+      const v = await tx.vaccination.create({
+        data: {
+          animalId: id, type: "RABIES", source: "ADMINISTERED_HERE",
+          vaccineName: d.vaccineName, manufacturer: d.producer, productName: body.productName ?? d.brand, vaccineKind: d.vaccineKind,
+          route: d.route, durationYears, dateAdministered: given, nextDueDate: due,
+          lotNumber: body.lotNumber ?? (d.lotNumber || null),
+          // Blank on the form means unknown; only fall back when the field wasn't sent at all.
+          lotExpiration: body.lotExpiration !== undefined ? body.lotExpiration : d.lotExpiration ? new Date(d.lotExpiration) : null,
+          rabiesTagNumber: body.rabiesTagNumber ?? null,
+          veterinarianName: body.veterinarianName ?? (d.veterinarianName || null),
+          vetLicenseNumber: body.vetLicenseNumber ?? (d.vetLicenseNumber || null),
+          administeredById: u.id,
+        },
+      });
+      await signOffByCode(tx, animal, "RABIES_VACCINE", u); // recording it is the sign-off
+      await audit(u, "vaccination.create", "Vaccination", v.id, null, v, tx);
+      return v;
     });
-    await audit(u, "vaccination.create", "Vaccination", v.id, null, v);
     publish({ type: "animal.updated", organizationId: animal.organizationId, eventId: animal.eventId, id });
     reply.code(201);
     return v;

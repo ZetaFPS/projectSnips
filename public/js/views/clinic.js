@@ -45,7 +45,7 @@ export async function dashboardView(main) {
         ${d.organizations.map((o) => `<tr class="click" data-href="#/org/${o.id}">
           <td>${orgTag(o)}</td><td class="num">${o.animalCount}</td>
           <td style="min-width:110px"><div style="background:#eef0f3;border-radius:99px;height:8px"><div style="width:${o.animalCount ? Math.round((o.done / o.animalCount) * 100) : 0}%;background:${esc(o.color)};height:8px;border-radius:99px"></div></div>
-            <span class="muted small">${o.done} of ${o.animalCount} done</span></td>
+            <span class="muted small">${o.done} of ${o.animalCount} done${o.pendingCount ? ` · ${o.pendingCount} to sign off` : ""}</span></td>
           <td class="num hide-sm">${o.readyForPickup}</td><td class="num">${money(o.balanceCents)}</td><td>${payBadge(o.paymentStatus)}</td></tr>`).join("")}
       </table></div>` : `<p class="muted">No animals registered for this event yet.</p>`}
     </div>

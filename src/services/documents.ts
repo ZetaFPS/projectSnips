@@ -2,15 +2,16 @@
 // Both are pre-filled from what the shelter entered at registration, so staff only
 // add what happened on the day. Either can be printed blank-but-prefilled to fill by hand.
 import PDFDocument from "pdfkit";
-import type { Animal, Event, Organization, SurgicalReport, Vaccination } from "@prisma/client";
+import type { Animal, Charge, Event, Organization, SurgicalReport, Vaccination } from "@prisma/client";
 import { prisma } from "../db.js";
 import { config } from "../config.js";
 import { voucher } from "../lib/format.js";
-import { PACKAGE_VACCINES, type PackageVaccine } from "./billing.js";
+import { heartwormText } from "./records.js";
+import { isProcedureCode, isVoucherCode } from "./billing.js";
 
-type FullAnimal = Animal & { organization: Organization; event: Event; vaccinations: Vaccination[]; surgicalReport: SurgicalReport | null };
+type FullAnimal = Animal & { organization: Organization; event: Event; vaccinations: Vaccination[]; surgicalReport: SurgicalReport | null; charges: Charge[] };
 
-export const animalInclude = { organization: true, event: true, vaccinations: true, surgicalReport: true } as const;
+export const animalInclude = { organization: true, event: true, vaccinations: true, surgicalReport: true, charges: { orderBy: { createdAt: "asc" } } } as const;
 
 // ─── Settings: rabies vaccine defaults ────────────────────────────────────────
 
@@ -203,7 +204,9 @@ export const SURGERY_TEXT = {
 
 /** A new surgical record pre-filled from the registration (nothing saved). */
 export function surgicalDefaults(a: FullAnimal, d: RabiesDefaults) {
-  const vaccines = a.requestedVaccines.map((v) => PACKAGE_VACCINES[v as PackageVaccine]?.label ?? v).join(", ");
+  // Requested at registration or added at drop-off, minus anything marked "not done".
+  const work = a.charges.filter((c) => c.workStatus !== null && c.workStatus !== "NOT_DONE");
+  const vaccines = work.filter((c) => c.kind === "VACCINE").map((c) => c.description.replace(/\s*\(included\)$/, "")).join(", ");
   return {
     surgeryDate: a.event.date,
     procedure: a.sex === "FEMALE" ? "SPAY" : a.sex === "MALE" ? "NEUTER" : null,
@@ -215,7 +218,7 @@ export function surgicalDefaults(a: FullAnimal, d: RabiesDefaults) {
     nsaidMl: null,
     otherPostOp: null,
     vaccinesGiven: vaccines || null,
-    tattoo: a.requestedServices.includes("TATTOO"),
+    tattoo: work.some((c) => c.priceRuleCode === "TATTOO"),
     earTip: a.feral,
     felvFivTest: null,
     microchipNumber: a.microchip,
@@ -300,6 +303,11 @@ function drawSurgical(doc: PDFKit.PDFDocument, a: FullAnimal, r: SurgicalFields 
   y += 22;
   blank("Microchip:", val(r?.microchipNumber), L + 18, y, 220);
   y += 22;
+  if (a.heartwormResult) { y = para(`Heartworm SNAP test: ${heartwormText(a)}`, y, 18) + 6; }
+  const done = a.charges.filter((c) => c.workStatus === "DONE" && c.workAt && !isProcedureCode(c.priceRuleCode) && !isVoucherCode(c.priceRuleCode));
+  if (done.length) {
+    y = para(`Signed off: ${done.map((c) => `${c.description.replace(/\s*\(included\)$/, "")} (${c.workByName})`).join("; ")}`, y, 18) + 6;
+  }
   if (r?.otherNotes) { y = para(r.otherNotes, y, 18) + 6; }
   y += 14;
   blank("Technician Signature:", val(r?.technicianName), L, y, 300);

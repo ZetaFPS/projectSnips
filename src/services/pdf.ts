@@ -1,7 +1,7 @@
 import PDFDocument from "pdfkit";
 import { config } from "../config.js";
 import { dollars } from "../lib/format.js";
-import type { OrgBill } from "./billing.js";
+import { isBilled, type OrgBill } from "./billing.js";
 
 function render(build: (doc: PDFKit.PDFDocument) => void): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -49,9 +49,12 @@ export function quotePdf(bill: OrgBill, eventName: string, kind: "Quote" | "Invo
       doc.moveDown(0.2);
     };
 
+    // A quote covers everything asked for; an invoice only work the clinic has signed off.
+    const quote = kind === "Quote";
+    const total = quote ? bill.estimatedTotalCents : bill.totalCents;
     for (const a of bill.animals) {
-      row(`${a.voucher}  ${a.name}`, dollars(a.subtotalCents), true);
-      for (const l of a.lines) row(`      ${l.description}`, dollars(l.amountCents));
+      row(`${a.voucher}  ${a.name}`, dollars(quote ? a.estimatedCents : a.subtotalCents), true);
+      for (const l of a.lines.filter((x) => (quote ? x.workStatus !== "NOT_DONE" : isBilled(x)))) row(`      ${l.description}`, dollars(l.amountCents));
       doc.moveDown(0.3);
     }
     if (bill.groupLines.length) {
@@ -59,8 +62,12 @@ export function quotePdf(bill: OrgBill, eventName: string, kind: "Quote" | "Invo
       for (const l of bill.groupLines) row(`      ${l.description}`, dollars(l.amountCents));
     }
     doc.moveDown(0.5).moveTo(50, doc.y).lineTo(562, doc.y).stroke().moveDown(0.5);
-    row(`Total (${bill.animalCount} animals)`, dollars(bill.totalCents), true);
+    row(`${quote ? "Estimated total" : "Total"} (${bill.animalCount} animals)`, dollars(total), true);
     row("Paid", dollars(bill.paidCents));
-    row("Balance due", dollars(bill.balanceCents), true);
+    row(quote ? "Estimated balance" : "Balance due", dollars(total - bill.paidCents), true);
+    if (!quote && bill.pendingCount) {
+      doc.moveDown(0.5).font("Helvetica").fontSize(9)
+        .text("Not final: some requested work hasn't been signed off by the clinic yet and isn't included.", 50, doc.y, { width: 512 });
+    }
   });
 }

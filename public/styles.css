@@ -316,3 +316,9 @@ fieldset.choices input:disabled + * , fieldset.choices .check:has(input:disabled
   .home-cta { flex-direction: column; }
   .home-cta .btn { width: 100%; }
 }
+
+/* ── Work sign-off ──────────────────────────────────── */
+.work-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0 10px 12px; border-bottom: 1px solid var(--line); border-left: 4px solid #e0a63a; }
+.work-row .grow { flex: 1; min-width: 200px; }
+.work-row.DONE { border-left-color: var(--ok); }
+.work-row.NOT_DONE { border-left-color: var(--line); color: var(--muted); }

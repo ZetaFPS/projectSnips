@@ -35,7 +35,8 @@ export async function shelterHome(main) {
       <div class="stat"><div class="num">${animals.length}</div><div class="label">Animals registered</div></div>
       <div class="stat"><div class="num">${done}</div><div class="label">Finished surgery</div></div>
       <div class="stat"><div class="num">${ready}</div><div class="label">Ready for pickup</div></div>
-      <div class="stat"><div class="num">${money(bill.balanceCents)}</div><div class="label">Balance · ${payBadge(bill.paymentStatus)}</div></div>
+      <div class="stat"><div class="num">${money(bill.pendingCount ? bill.estimatedTotalCents - bill.paidCents : bill.balanceCents)}</div>
+        <div class="label">${bill.pendingCount ? "Estimate · final once the work is done" : `Balance · ${payBadge(bill.paymentStatus)}`}</div></div>
     </div>
     <div class="card">
       <div class="spread"><h2>Your animals</h2><a href="#/bill">See full price breakdown →</a></div>

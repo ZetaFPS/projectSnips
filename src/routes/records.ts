@@ -1,5 +1,6 @@
 // Vaccinations, rabies certificates and uploaded documents.
 import type { FastifyInstance } from "fastify";
+import type { VaccineType } from "@prisma/client";
 import path from "node:path";
 import { z } from "zod";
 import { prisma } from "../db.js";
@@ -9,6 +10,7 @@ import { badRequest, forbidden, notFound } from "../lib/errors.js";
 import { voucher } from "../lib/format.js";
 import { publish } from "../lib/realtime.js";
 import { getFile, putFile } from "../lib/storage.js";
+import { signOffByCode } from "../services/billing.js";
 import { animalInclude, rabiesCertificatesPdf } from "../services/documents.js";
 import { dateStr, idParam, optStr, parse, scopedAnimal } from "./_util.js";
 
@@ -31,6 +33,11 @@ const vaccineBody = z.object({
   veterinarianName: optStr,
   vetLicenseNumber: optStr,
 });
+
+/** Price-list item for each vaccine; giving one here signs that item off. */
+const VACCINE_CODE: Partial<Record<VaccineType, string>> = {
+  RABIES: "RABIES_VACCINE", FVRCP: "FVRCP_VACCINE", DHPP: "DHPP_VACCINE", FELV: "FELV_VACCINE", BORDETELLA: "BORDETELLA_VACCINE",
+};
 
 const ALLOWED_TYPES: Record<string, string> = {
   "application/pdf": ".pdf",
@@ -62,8 +69,14 @@ export default async function recordRoutes(app: FastifyInstance) {
     const animal = await scopedAnimal(u, id);
     const body = withDue(parse(vaccineBody, req.body));
     if (!isClinic(u) && body.source !== "PRIOR_RECORD") throw forbidden("Shelters can only add prior vaccination records");
-    const v = await prisma.vaccination.create({ data: { ...body, animalId: id, administeredById: isClinic(u) ? u.id : null } });
-    await audit(u, "vaccination.create", "Vaccination", v.id, null, v);
+    const v = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Animal" WHERE "id" = ${id} FOR UPDATE`;
+      const v = await tx.vaccination.create({ data: { ...body, animalId: id, administeredById: isClinic(u) ? u.id : null } });
+      const code = VACCINE_CODE[body.type];
+      if (body.source === "ADMINISTERED_HERE" && code) await signOffByCode(tx, animal, code, u);
+      await audit(u, "vaccination.create", "Vaccination", v.id, null, v, tx);
+      return v;
+    });
     publish({ type: "animal.updated", organizationId: animal.organizationId, eventId: animal.eventId, id });
     reply.code(201);
     return v;

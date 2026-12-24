@@ -42,6 +42,14 @@ async function tokenFor(email: string, password: string) {
   return (await app.inject({ method: "POST", url: "/api/auth/login", payload: { identifier: email, password } })).json().token as string;
 }
 
+/** Signs off every requested item for an organization's animals. */
+async function signOffAll(organizationId: string) {
+  for (const a of await prisma.animal.findMany({ where: { organizationId, eventId, voidedAt: null } })) {
+    const { workIds } = (await staff.get(`/api/animals/${a.id}`)).body;
+    if (workIds.length) expect((await staff.post(`/api/animals/${a.id}/work/status`, { chargeIds: workIds, status: "DONE" })).status).toBe(200);
+  }
+}
+
 describe("authentication", () => {
   it("rejects bad passwords and anonymous access", async () => {
     const app = await getApp();
@@ -194,6 +202,9 @@ describe("pricing, quotes and payments", () => {
     const before = (await admin.get(`/api/billing/${orgId[ACS]}/${eventId}`)).body;
     const animalsSum = before.animals.reduce((s: number, a: any) => s + a.subtotalCents, 0);
     expect(before.totalCents).toBe(animalsSum - 2500); // seeded municipal discount
+    // Work that isn't signed off is only an estimate.
+    expect(before.pendingCount).toBeGreaterThan(0);
+    expect(before.estimatedTotalCents).toBeGreaterThan(before.totalCents);
     const add = await admin.post("/api/charges", { organizationId: orgId[ACS], eventId, kind: "DISCOUNT", description: "Extra", amountCents: 1000 });
     expect(add.body.amountCents).toBe(-1000);
     const after = (await acs.get(`/api/billing/${orgId[ACS]}/${eventId}`)).body;
@@ -211,6 +222,9 @@ describe("pricing, quotes and payments", () => {
     const r = await paws.post(`/api/billing/${orgId[PAWS]}/${eventId}/checkout`);
     expect(r.status).toBe(409);
     expect(r.body.code).toBe("NOT_READY");
+    // Whisker Haven is finished, but nobody has signed off the work: the bill isn't final.
+    expect((await whiskers.post(`/api/billing/${orgId[WH]}/${eventId}/checkout`)).body.code).toBe("NOT_SIGNED_OFF");
+    await signOffAll(orgId[WH]!);
     // Whisker Haven is all done; Stripe isn't configured in tests.
     expect((await whiskers.post(`/api/billing/${orgId[WH]}/${eventId}/checkout`)).body.code).toBe("STRIPE_DISABLED");
   });
@@ -244,6 +258,7 @@ describe("pricing, quotes and payments", () => {
   });
 
   it("lets staff record an in-clinic payment for the balance", async () => {
+    await signOffAll(orgId[ACS]!);
     const r = await staff.post(`/api/billing/${orgId[ACS]}/${eventId}/payments`, { method: "CHECK", reference: "1042" });
     expect(r.status).toBe(201);
     const bill = (await admin.get(`/api/billing/${orgId[ACS]}/${eventId}`)).body;
